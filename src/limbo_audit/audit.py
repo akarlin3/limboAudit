@@ -247,6 +247,7 @@ def run_audit(seed: int = 42) -> AuditReport:
     fault_recall = round(float(eval_bundle.adversarial_fault_recall), 6)
     self_cite_frac = round(float(rel.self_citation_fraction), 3)
     statcheck_recall = round(float(eval_bundle.statcheck_trap_recall), 6)
+    aiism_recall = round(float(eval_bundle.aiism_trap_recall), 6)
 
     metrics: dict[str, float | int | str | bool] = {
         "verified_references": int(verified_refs),
@@ -256,6 +257,7 @@ def run_audit(seed: int = 42) -> AuditReport:
         "adversarial_fault_recall": float(fault_recall),
         "self_citation_fraction": float(self_cite_frac),
         "statcheck_trap_recall": float(statcheck_recall),
+        "aiism_trap_recall": float(aiism_recall),
     }
     thresholds: dict[str, float | int | str] = {
         "max_phantom_citations": 0,
@@ -264,6 +266,7 @@ def run_audit(seed: int = 42) -> AuditReport:
         "min_adversarial_fault_recall": 1.0,
         "max_self_citation_fraction": 0.15,
         "min_statcheck_trap_recall": 1.0,
+        "min_aiism_trap_recall": 1.0,
         "consistency_rtol": 1e-4,
         "consistency_atol": 1e-4,
     }
@@ -277,6 +280,8 @@ def run_audit(seed: int = 42) -> AuditReport:
         and traced_ratio >= 1.0
         and fault_recall >= 1.0
         and statcheck_recall >= 1.0
+        and aiism_recall >= 1.0
+        and eval_bundle.aiism_false_positives == 0
     )
     if all_clean:
         status: StatusLiteral = "PASS"

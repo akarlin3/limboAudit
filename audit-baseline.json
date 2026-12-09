@@ -12,7 +12,8 @@
     "traced_numbers_ratio": 1.0,
     "adversarial_fault_recall": 1.0,
     "self_citation_fraction": 0.051,
-    "statcheck_trap_recall": 1.0
+    "statcheck_trap_recall": 1.0,
+    "aiism_trap_recall": 1.0
   },
   "thresholds": {
     "max_phantom_citations": 0,
@@ -21,13 +22,14 @@
     "min_adversarial_fault_recall": 1.0,
     "max_self_citation_fraction": 0.15,
     "min_statcheck_trap_recall": 1.0,
+    "min_aiism_trap_recall": 1.0,
     "consistency_rtol": 0.0001,
     "consistency_atol": 0.0001
   },
   "seed": 42,
   "attestation": {
     "input_sha256": "447e0badcdda001609a27eda5adcb808e222a67a58a843ab4f4dbcab7468bb73",
-    "report_sha256": "679fdb01b5ccb4cdbaf426feb1b201663a57517ac5f54043dc36bc23ab275304",
-    "platform_fingerprint": "linux-x86_64-py3.13-numpy2.5.3"
+    "report_sha256": "18c9b67556c991a77c16d107762f914f1d04e0eccb94359129c1d5a3b2b46c8e",
+    "platform_fingerprint": "linux-x86_64-py3.12-numpy2.5.5"
   }
 }

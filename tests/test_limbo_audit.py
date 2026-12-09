@@ -303,7 +303,9 @@ def test_adversarial_mutant_suite_100pct_recall() -> None:
     bundle = evaluate_canonical_and_adversarial(seed=42)
     assert bundle.adversarial_fault_recall == 1.0
     assert bundle.statcheck_trap_recall == 1.0
-    assert len(bundle.mutant_results) == 6
+    assert bundle.aiism_trap_recall == 1.0
+    assert bundle.aiism_false_positives == 0
+    assert len(bundle.mutant_results) == 7
     assert all(m.detected for m in bundle.mutant_results)
 
 

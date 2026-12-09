@@ -21,6 +21,7 @@ from typing import Any
 
 import numpy as np
 
+from .aiisms import ALL_AIISM_CODES, AiismAuditResult, audit_aiisms
 from .citations import CitationAuditResult, audit_citations
 from .consistency import (
     ConsistencyAuditResult,
@@ -1006,13 +1007,16 @@ class CanonicalBenchmarkEvaluation:
     consistency_result: ConsistencyAuditResult
     release_result: ReleaseGateResult
     statcheck_result: StatCheckResult
+    aiisms_result: AiismAuditResult
     mutant_results: tuple[MutantCheckResult, ...]
     adversarial_fault_recall: float
     statcheck_trap_recall: float
+    aiism_trap_recall: float
+    aiism_false_positives: int
 
 
 def evaluate_canonical_and_adversarial(seed: int = 42) -> CanonicalBenchmarkEvaluation:
-    """Run all four Open-Core verification engines on the canonical fixture plus seeded mutant traps."""
+    """Run all five Open-Core verification engines on the canonical fixture plus seeded mutant traps."""
     rng = np.random.Generator(np.random.PCG64(int(seed)))
 
     cit_res = audit_citations(
@@ -1031,6 +1035,7 @@ def evaluate_canonical_and_adversarial(seed: int = 42) -> CanonicalBenchmarkEval
     )
     rel_res = evaluate_release_gate(CANONICAL_RELEASE_CONFIG, cit_res)
     stat_res = audit_stat_consistency(CANONICAL_MANUSCRIPT_TEX)
+    aiism_res = audit_aiisms(CANONICAL_MANUSCRIPT_TEX, filename="canonical_manuscript.tex")
 
     mutants: list[MutantCheckResult] = []
 
@@ -1185,14 +1190,52 @@ def evaluate_canonical_and_adversarial(seed: int = 42) -> CanonicalBenchmarkEval
         )
     )
 
+    # Mutant 7: Seeded 5-category AI-ism trap + math/comment masking non-trap ($f_{\text{delve}}$ & % delve)
+    lexical_pool = ("delve", "pivotal", "tapestry", "multifaceted")
+    chosen_lex = lexical_pool[int(rng.integers(0, len(lexical_pool)))]
+    mut_aiism_snippet = (
+        "In recent years, multi-site phantom studies expanded rapidly.\n"
+        f"We {chosen_lex} into noise propagation --- an essential check --- across scanners.\n"
+        "This boundary is not merely an artifact; it is an identifiability limit.\n"
+        "The protocol stabilizes estimator bias, underscoring the operational utility of gating.\n"
+        "Operators systematically verify systematic alignment on each acquisition.\n"
+        "The scalar quantity $f_{\\text{delve}}$ remains constant. % delve tapestry pivotal\n"
+    )
+    m7_res = audit_aiisms(mut_aiism_snippet, filename="aiism_mutant.tex")
+    m7_codes = {f.code for f in m7_res.findings}
+    # Line 6 contains ONLY the math/comment non-trap ($f_{\text{delve}}$ and % delve) and MUST have 0 flags
+    math_comment_fp = sum(1 for f in m7_res.findings if f.line == 6)
+    aiism_false_positives = len(aiism_res.findings) + math_comment_fp
+    m7_caught = set(ALL_AIISM_CODES).issubset(m7_codes) and (math_comment_fp == 0)
+    mutants.append(
+        MutantCheckResult(
+            mutant_id="aiism_5cat_and_math_mask_trap",
+            engine="aiisms",
+            description=(
+                f"Seeded 5-category AI-ism mutant ('{chosen_lex}' + binary + participial + opener + cadence) "
+                "plus masked $f_{\\text{delve}}$ and % delve non-traps"
+            ),
+            detected=m7_caught,
+            diagnostic=(
+                f"caught {len(m7_codes)}/5 categories (fp={aiism_false_positives})"
+                if m7_caught
+                else f"missing={sorted(set(ALL_AIISM_CODES) - m7_codes)} fp={aiism_false_positives}"
+            ),
+        )
+    )
+
     recall = sum(1 for m in mutants if m.detected) / len(mutants)
     stat_recall = 1.0 if (stat_res.passed and m6_caught) else 0.0
+    aiism_recall = 1.0 if (aiism_false_positives == 0 and m7_caught) else 0.0
     return CanonicalBenchmarkEvaluation(
         citations_result=cit_res,
         consistency_result=con_res,
         release_result=rel_res,
         statcheck_result=stat_res,
+        aiisms_result=aiism_res,
         mutant_results=tuple(mutants),
         adversarial_fault_recall=float(recall),
         statcheck_trap_recall=float(stat_recall),
+        aiism_trap_recall=float(aiism_recall),
+        aiism_false_positives=int(aiism_false_positives),
     )

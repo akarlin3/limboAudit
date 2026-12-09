@@ -1,6 +1,17 @@
 """``limbo-audit``: Deterministic LaTeX/BibTeX Citation, Numerical Traceability & Statistical Diagnostic Gate (MIT Open-Core)."""
 from __future__ import annotations
 
+from .aiisms import (
+    ALL_AIISM_CATEGORIES,
+    ALL_AIISM_CODES,
+    SCIENTIFIC_DOMAIN_ALLOWLIST,
+    AiismAuditResult,
+    AiismFinding,
+    audit_aiisms,
+    mask_latex_and_markdown,
+    merge_aiism_results,
+    read_text_resilient,
+)
 from .audit import (
     PACKAGE_NAME,
     PACKAGE_VERSION,
@@ -80,6 +91,15 @@ __all__ = [
     "assert_baseline",
     "compute_canonical_input_sha256",
     "compute_canonical_report_sha256",
+    "ALL_AIISM_CODES",
+    "ALL_AIISM_CATEGORIES",
+    "SCIENTIFIC_DOMAIN_ALLOWLIST",
+    "AiismFinding",
+    "AiismAuditResult",
+    "audit_aiisms",
+    "merge_aiism_results",
+    "mask_latex_and_markdown",
+    "read_text_resilient",
     "BibEntry",
     "LedgerClaim",
     "CitationAuditResult",

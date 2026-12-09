@@ -44,9 +44,11 @@ For full-turnaround audit sprints and University P-card retainers, see **[averyc
    - Verifies LaTeX `\newcommand{\num...}{...}` macros (`numbers.tex`), `% @trace file.json:key` annotations, and mapped prose metrics against SHA-256-locked JSON artifacts within configurable `(rtol, atol)` tolerances.
 3. **Read-Only Statistical & Arithmetic Integrity Gate (`limbo_audit.statcheck`)**
    - Pure-Python GRIM (Granularity-Related Inconsistency of Means) sample-size/percentage feasibility checks, exact `t` / `z` / `F` / `chi2` / `r` test-statistic vs. $p$-value recalculation, and confidence-interval bound geometry checks on `.tex` and `.md` sources.
-4. **Provisional Anchor & Self-Citation Release Gate (`limbo_audit.release_gate`)**
+4. **Deterministic Read-Only AI-ism & Synthetic Prose Gate (`limbo_audit.aiisms`)**
+   - Zero-LLM, zero-rewriting scanner flagging stock LLM vocabulary, binary rhetorical crutches, trailing participial summary clauses, generic zoom-out openers, and excessive em-dash/repetition cadence with exact `file:line:col` offsets. Masks LaTeX/HTML comments, equations, verbatim/code blocks, and citations prior to matching, guards legitimate scientific domain terms, and honors `% limbo-audit: ignore-aiism` suppressions.
+5. **Provisional Anchor & Self-Citation Release Gate (`limbo_audit.release_gate`)**
    - Evaluates `PROVISIONAL` vs. `LOCKED` upstream anchor dependencies (`PROVISIONAL_LEDGER.md` / `release_config.json`), enforces valid publication DOIs on locked anchors, and caps self-citation ratios.
-5. **Standardized AveryCorp Suite II Contract (`limbo_audit.audit`)**
+6. **Standardized AveryCorp Suite II Contract (`limbo_audit.audit`)**
    - Deterministic `run_audit(seed=42)` returning a cryptographically attested `AuditReport` (`verdict="ZERO_PHANTOM_CITATIONS_AND_NUMBERS_TRACED"`) compatible with [`IVIMBench`](https://github.com/akarlin3/IVIMBench)'s `averycorp-suite` runner and `audit-baseline.json` regression ratchets.
 
 ---
@@ -87,6 +89,10 @@ limbo-audit check-numbers --tex main.tex --numbers-tex numbers.tex --artifacts r
 
 # Run read-only GRIM, test-statistic/p-value, and CI geometry checks
 limbo-audit check-stats main.tex
+
+# Run deterministic, read-only AI-ism & synthetic prose checks (CI-strict mode + custom allowlist)
+limbo-audit check-aiisms main.tex --strict --max-density 5.0 --allow landscape,interplay
+limbo-audit check-aiisms --dir ./manuscript_dir --json
 
 # Evaluate upstream anchor holds and self-citation bounds
 limbo-audit check-release --config release_config.json --bib refs.bib --tex main.tex

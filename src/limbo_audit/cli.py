@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from .aiisms import AiismAuditResult, audit_aiisms, merge_aiism_results, read_text_resilient
 from .audit import PACKAGE_VERSION, assert_baseline, run_audit, write_baseline
 from .bookmarklet import build_bookmarklet, package_extension_zip, render_bookmarklet_html
 from .citations import audit_citations, extract_prose_citations
@@ -418,6 +419,127 @@ def _cmd_check_stats(args: argparse.Namespace) -> int:
     return 0 if res.passed else 1
 
 
+_AIISM_SKIP_MD_NAMES: frozenset[str] = frozenset(
+    {
+        "citations.md",
+        "provisional_ledger.md",
+        "readme.md",
+        "assumptions.md",
+        "contributing.md",
+        "changelog.md",
+        "code_of_conduct.md",
+        "security.md",
+        "license.md",
+    }
+)
+
+
+def _discover_aiism_files(root: Path) -> list[Path]:
+    """Recursively discover manuscript ``.tex`` and ``.md`` files under ``root`` for AI-ism scanning."""
+    excluded_dirs = _EXCLUDED_DIRS | {"tests", "test"}
+    found: list[Path] = []
+    for p in sorted(root.rglob("*")):
+        rel_parts = p.relative_to(root).parts
+        if any(part.lower() in excluded_dirs or part.startswith(".") for part in rel_parts[:-1]):
+            continue
+        if not p.is_file():
+            continue
+        name_lc = p.name.lower()
+        if name_lc.endswith(".tex"):
+            found.append(p)
+        elif name_lc.endswith(".md") and name_lc not in _AIISM_SKIP_MD_NAMES:
+            found.append(p)
+    return found
+
+
+def _cmd_check_aiisms(args: argparse.Namespace) -> int:
+    targets: list[tuple[Path, str]] = []
+    if args.dir:
+        root = Path(args.dir).resolve()
+        if not root.is_dir():
+            print(f"ERROR: Directory not found: {root}", file=sys.stderr)
+            return 2
+        for p in _discover_aiism_files(root):
+            targets.append((p, str(p.relative_to(root))))
+
+    for raw_f in args.files or []:
+        if _is_pro_document_arg(raw_f):
+            return _emit_pro_cta(
+                feature_label=f"Native {Path(raw_f).suffix} Prose Hygiene & AI-ism Scanning",
+                detail=(
+                    f"Direct PDF/DOCX prose extraction and AI-ism scanning for `{Path(raw_f).name}` "
+                    "is part of AveryCorp Executive Manuscript Audits."
+                ),
+                as_json=bool(args.json),
+            )
+        p = Path(raw_f)
+        if not p.exists():
+            print(f"ERROR: Manuscript file not found: {p}", file=sys.stderr)
+            return 2
+        if p.is_dir():
+            root = p.resolve()
+            for discovered in _discover_aiism_files(root):
+                targets.append((discovered, str(discovered.relative_to(root))))
+        else:
+            targets.append((p, str(p)))
+
+    if not targets:
+        print(
+            "ERROR: Supply one or more .tex/.md files or --dir <project_dir> containing manuscript files.",
+            file=sys.stderr,
+        )
+        return 2
+
+    allowlist: set[str] | None = None
+    if args.allow:
+        allowlist = {tok.strip() for tok in args.allow.split(",") if tok.strip()}
+
+    max_em = float(args.max_em_dashes)
+    max_density: float | None = float(args.max_density) if args.max_density is not None else None
+    strict = bool(args.strict)
+
+    per_file_results: list[AiismAuditResult] = []
+    scanned_labels: list[str] = []
+    for path_obj, label in targets:
+        text = read_text_resilient(path_obj)
+        per_file_results.append(
+            audit_aiisms(
+                text,
+                filename=label,
+                max_em_dashes_per_1k_words=max_em,
+                allowlist=allowlist,
+                max_density=max_density,
+                strict=strict,
+            )
+        )
+        scanned_labels.append(label)
+
+    combined = merge_aiism_results(
+        per_file_results,
+        max_em_dashes_per_1k_words=max_em,
+        max_density=max_density,
+        strict=strict,
+    )
+
+    if args.json:
+        payload = combined.to_dict()
+        payload["files"] = scanned_labels
+        print(json.dumps(payload, indent=2))
+    else:
+        for f in combined.findings:
+            print(f.format_diagnostic())
+        if combined.word_count == 0:
+            print(f"AI-ism gate [N/A] | files={len(scanned_labels)} | 0 prose words extracted.")
+        else:
+            print(
+                f"AI-ism gate [{combined.status}] | files={len(scanned_labels)} | "
+                f"words={combined.word_count} | findings={len(combined.findings)} "
+                f"({combined.aiisms_per_1k_words:.2f}/1k words)"
+            )
+
+    return 0 if combined.passed else 1
+
+
 def _cmd_check_release(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config)
     bib_path = Path(args.bib)
@@ -784,6 +906,12 @@ def _cmd_demo(args: argparse.Namespace) -> int:
         f"self-citations = {rel.self_citation_count}/{rel.total_references} "
         f"({100.0 * rel.self_citation_fraction:.1f}% <= {100.0 * rel.max_self_citation_fraction:.1f}%)"
     )
+    ai = bundle.aiisms_result
+    print(
+        f"Engine 5 [AI-isms Gate] : {ai.status} | "
+        f"words={ai.word_count} | findings={len(ai.findings)} | "
+        f"false_positives={bundle.aiism_false_positives} | recall={100.0 * bundle.aiism_trap_recall:.1f}%"
+    )
     print("-" * 88)
     print("Adversarial Epistemic Fault-Injection Traps:")
     for m in bundle.mutant_results:
@@ -845,7 +973,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "limbo-audit (MIT Open-Core): Deterministic LaTeX/BibTeX citation verification, "
             "manuscript number-to-artifact consistency, GRIM/p-value statistical checks, "
-            "and provisional release-hold diagnostics."
+            "AI-ism/synthetic-prose hygiene diagnostics, and provisional release-hold gates."
         ),
     )
     parser.add_argument(
@@ -953,6 +1081,49 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_stat.add_argument("--json", action="store_true", help="Emit JSON statcheck summary")
     p_stat.set_defaults(func=_cmd_check_stats)
+
+    p_ai = sub.add_parser(
+        "check-aiisms",
+        help="Run deterministic, read-only AI-ism & synthetic prose diagnostics on .tex/.md files.",
+    )
+    p_ai.add_argument(
+        "files",
+        nargs="*",
+        help="LaTeX (.tex) or Markdown (.md) manuscript file(s)",
+    )
+    p_ai.add_argument(
+        "--dir",
+        default="",
+        metavar="PROJECT_DIR",
+        help="Recursively discover manuscript .tex/.md files under PROJECT_DIR",
+    )
+    p_ai.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit with code 1 on any WARN finding (CI / pre-submission gate)",
+    )
+    p_ai.add_argument(
+        "--max-density",
+        type=float,
+        default=None,
+        metavar="FLOAT",
+        help="Maximum allowed AI-ism findings per 1,000 prose words before failing",
+    )
+    p_ai.add_argument(
+        "--max-em-dashes",
+        type=float,
+        default=4.0,
+        metavar="FLOAT",
+        help="Maximum allowed em-dashes (--- / —) per 1,000 words (default: 4.0)",
+    )
+    p_ai.add_argument(
+        "--allow",
+        default="",
+        metavar="TERMS",
+        help="Comma-separated domain-specific allowlist terms to ignore",
+    )
+    p_ai.add_argument("--json", action="store_true", help="Emit machine-readable JSON summary")
+    p_ai.set_defaults(func=_cmd_check_aiisms)
 
     p_rel = sub.add_parser(
         "check-release",

@@ -43,6 +43,7 @@ def test_zero_proprietary_modules_present_in_source_tree() -> None:
     assert present_files.isdisjoint(FORBIDDEN_PROPRIETARY_FILES)
     assert present_files == {
         "__init__.py",
+        "aiisms.py",
         "audit.py",
         "bookmarklet.py",
         "ci_summary.py",

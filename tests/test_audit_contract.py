@@ -35,6 +35,7 @@ REQUIRED_METRIC_KEYS = {
     "adversarial_fault_recall",
     "self_citation_fraction",
     "statcheck_trap_recall",
+    "aiism_trap_recall",
 }
 
 REQUIRED_ATTESTATION_KEYS = {
@@ -75,6 +76,7 @@ def test_audit_report_contract_and_determinism() -> None:
         "adversarial_fault_recall": 1.0,
         "self_citation_fraction": 0.051,
         "statcheck_trap_recall": 1.0,
+        "aiism_trap_recall": 1.0,
     }
     assert len(rep1.attestation.input_sha256) == 64
     assert len(rep1.attestation.report_sha256) == 64
