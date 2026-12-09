@@ -564,6 +564,9 @@ def _mask_latex_commands_balanced(chars: list[str]) -> None:
             _mask_span(chars, cmd_start, pos)
 
 
+_ENV_TAG_RE = re.compile(r"\\(?:begin|end)\{[A-Za-z0-9_*]+\}(?:\[[^\]]*\])?")
+
+
 def mask_latex_and_markdown(text: str) -> str:
     """Mask comments, math, code/verbatim, citations, labels, and URLs with equal-length spaces.
 
@@ -588,7 +591,7 @@ def mask_latex_and_markdown(text: str) -> str:
     _mask_regex(chars, _INLINE_PAREN_RE)
     _mask_inline_dollar_math(chars)
 
-    # 4. Citations, references, labels, URLs, and LaTeX preamble commands
+    # 4. Citations, references, labels, URLs, environment tags, and LaTeX preamble commands
     _mask_latex_commands_balanced(chars)
     _mask_regex(chars, _HREF_RE)
     _mask_regex(chars, _CITE_REF_URL_SINGLE_RE)
@@ -596,6 +599,7 @@ def mask_latex_and_markdown(text: str) -> str:
     _mask_regex(chars, _BARE_URL_RE)
     _mask_regex(chars, _MD_LINK_TARGET_RE)
     _mask_regex(chars, _PREAMBLE_CMD_RE)
+    _mask_regex(chars, _ENV_TAG_RE)
 
     return "".join(chars)
 
