@@ -801,8 +801,21 @@ def _cmd_check_all(args: argparse.Namespace) -> int:
         if top_json.name not in config_json_names:
             artifact_candidates.append(str(top_json))
     for extra_art in getattr(args, "artifacts", None) or []:
-        if extra_art and Path(extra_art).exists() and str(Path(extra_art)) not in artifact_candidates:
-            artifact_candidates.append(str(Path(extra_art)))
+        if not extra_art:
+            continue
+        extra_p = Path(extra_art)
+        if not extra_p.exists():
+            diagnostics.append(
+                {
+                    "severity": "ERROR",
+                    "rule_id": "LIMBO-ARTIFACT-MISSING",
+                    "file": str(extra_p),
+                    "message": f"Explicitly requested artifact path not found: {extra_p}",
+                }
+            )
+            continue
+        if str(extra_p) not in artifact_candidates:
+            artifact_candidates.append(str(extra_p))
 
     claims_p = project_dir / "claims.json"
     claims_arg = str(claims_p) if claims_p.is_file() else None

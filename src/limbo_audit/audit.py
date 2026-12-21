@@ -360,30 +360,36 @@ def assert_baseline(
             drifts.append(f"Field '{field}' drifted: actual={actual_val!r} vs baseline={expected_val!r}")
 
     base_metrics = baseline.get("metrics", {})
-    if set(report.metrics.keys()) != set(base_metrics.keys()):
-        drifts.append(
-            f"Metric keys mismatch: actual={sorted(report.metrics.keys())} vs baseline={sorted(base_metrics.keys())}"
-        )
+    if not isinstance(base_metrics, dict):
+        drifts.append(f"Field 'metrics' must be a JSON object; got {type(base_metrics).__name__}")
+    else:
+        if set(report.metrics.keys()) != set(base_metrics.keys()):
+            drifts.append(
+                f"Metric keys mismatch: actual={sorted(report.metrics.keys())} vs baseline={sorted(base_metrics.keys())}"
+            )
 
-    for k, base_v in base_metrics.items():
-        if k not in report.metrics:
-            continue
-        act_v = report.metrics[k]
-        if isinstance(act_v, (int, float)) and isinstance(base_v, (int, float)) and not isinstance(act_v, bool):
-            if not bool(np.isclose(float(act_v), float(base_v), rtol=rtol, atol=atol)):
-                drifts.append(f"Metric '{k}' drifted: actual={act_v} vs baseline={base_v}")
-        elif act_v != base_v:
-            drifts.append(f"Metric '{k}' drifted: actual={act_v!r} vs baseline={base_v!r}")
+        for k, base_v in base_metrics.items():
+            if k not in report.metrics:
+                continue
+            act_v = report.metrics[k]
+            if isinstance(act_v, (int, float)) and isinstance(base_v, (int, float)) and not isinstance(act_v, bool):
+                if not bool(np.isclose(float(act_v), float(base_v), rtol=rtol, atol=atol)):
+                    drifts.append(f"Metric '{k}' drifted: actual={act_v} vs baseline={base_v}")
+            elif act_v != base_v:
+                drifts.append(f"Metric '{k}' drifted: actual={act_v!r} vs baseline={base_v!r}")
 
     base_att = baseline.get("attestation", {})
     if report.seed == baseline.get("seed"):
-        if report.attestation.input_sha256 != base_att.get("input_sha256"):
-            drifts.append(
-                f"Attestation input_sha256 mismatch: {report.attestation.input_sha256} vs {base_att.get('input_sha256')}"
-            )
-        if report.attestation.report_sha256 != base_att.get("report_sha256"):
-            drifts.append(
-                f"Attestation report_sha256 mismatch: {report.attestation.report_sha256} vs {base_att.get('report_sha256')}"
-            )
+        if not isinstance(base_att, dict):
+            drifts.append(f"Field 'attestation' must be a JSON object; got {type(base_att).__name__}")
+        else:
+            if report.attestation.input_sha256 != base_att.get("input_sha256"):
+                drifts.append(
+                    f"Attestation input_sha256 mismatch: {report.attestation.input_sha256} vs {base_att.get('input_sha256')}"
+                )
+            if report.attestation.report_sha256 != base_att.get("report_sha256"):
+                drifts.append(
+                    f"Attestation report_sha256 mismatch: {report.attestation.report_sha256} vs {base_att.get('report_sha256')}"
+                )
 
     return (len(drifts) == 0, drifts)
