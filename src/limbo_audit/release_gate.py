@@ -126,10 +126,20 @@ def _count_self_citations(
     if total == 0:
         return (0, 0, 0.0)
 
-    explicit_keys = {str(k) for k in release_config.get("self_citation_keys", [])}
+    raw_keys = release_config.get("self_citation_keys", [])
+    if not isinstance(raw_keys, (list, tuple, set)):
+        raise ValueError(
+            f"release_config['self_citation_keys'] must be a list; got {type(raw_keys).__name__}."
+        )
+    explicit_keys = {str(k) for k in raw_keys}
+    raw_pats = release_config.get("author_patterns", [])
+    if not isinstance(raw_pats, (list, tuple, set)):
+        raise ValueError(
+            f"release_config['author_patterns'] must be a list; got {type(raw_pats).__name__}."
+        )
     author_patterns = [
         str(p).strip().lower()
-        for p in release_config.get("author_patterns", [])
+        for p in raw_pats
         if str(p).strip()
     ]
 
@@ -251,7 +261,12 @@ def evaluate_release_gate(
             )
 
     # 4. Enforce CP0 distinctness self-citation fraction cap (default <= 0.15)
-    max_self_frac = float(release_config.get("max_self_citation_fraction", 0.15))
+    raw_max_frac = release_config.get("max_self_citation_fraction", 0.15)
+    if isinstance(raw_max_frac, bool) or not isinstance(raw_max_frac, (int, float)):
+        raise ValueError(
+            f"release_config['max_self_citation_fraction'] must be a number; got {type(raw_max_frac).__name__}."
+        )
+    max_self_frac = float(raw_max_frac)
     self_count, total_refs, self_frac = _count_self_citations(citations_result, release_config)
     enforce_self_cap = bool(
         release_config.get(

@@ -222,6 +222,12 @@ def audit_numerical_consistency(
 
     if artifact_digests:
         for art_key, expected_hex in sorted(artifact_digests.items()):
+            if not isinstance(expected_hex, str) or not expected_hex.strip():
+                digest_mismatches.append(art_key)
+                failures.append(
+                    f"[artifact-sha256-invalid] {art_key}: expected SHA-256 must be a non-empty string; got {expected_hex!r}"
+                )
+                continue
             actual_hex = computed_digests.get(art_key)
             if actual_hex is None:
                 digest_mismatches.append(art_key)

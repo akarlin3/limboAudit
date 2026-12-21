@@ -252,6 +252,8 @@ def _load_artifacts_and_claims(
     tex_text: str,
     artifact_paths: Sequence[str],
     claims_path: str | None,
+    *,
+    strict_artifacts: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str] | None]:
     """Load artifact JSON files and infer/load claim mappings for ``check-numbers``."""
     from .ci_summary import _NON_ARTIFACT_JSON
@@ -276,7 +278,9 @@ def _load_artifacts_and_claims(
                     continue
                 try:
                     loaded_child = json.loads(_safe_read_text(child))
-                except (json.JSONDecodeError, OSError):
+                except (json.JSONDecodeError, OSError) as exc:
+                    if strict_artifacts:
+                        raise ValueError(f"Failed to parse artifact JSON {child}: {exc}") from exc
                     continue
                 artifacts[child.name] = loaded_child
                 artifacts[str(child)] = loaded_child
@@ -285,7 +289,9 @@ def _load_artifacts_and_claims(
                 continue
             try:
                 loaded = json.loads(_safe_read_text(p))
-            except (json.JSONDecodeError, OSError):
+            except (json.JSONDecodeError, OSError) as exc:
+                if strict_artifacts:
+                    raise ValueError(f"Failed to parse artifact JSON {p}: {exc}") from exc
                 continue
             if (
                 isinstance(loaded, dict)
@@ -374,7 +380,7 @@ def _cmd_check_numbers(args: argparse.Namespace) -> int:
 
     try:
         artifacts, claims_map, digests = _load_artifacts_and_claims(
-            combined_tex, args.artifacts, args.claims
+            combined_tex, args.artifacts, args.claims, strict_artifacts=True
         )
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -611,7 +617,11 @@ def _cmd_check_release(args: argparse.Namespace) -> int:
     if not isinstance(rel_cfg, dict):
         print(f"ERROR: Release config must be a JSON object: {cfg_path}", file=sys.stderr)
         return 2
-    rel_res = evaluate_release_gate(rel_cfg, cit_res)
+    try:
+        rel_res = evaluate_release_gate(rel_cfg, cit_res)
+    except ValueError as exc:
+        print(f"ERROR: Invalid release config {cfg_path}: {exc}", file=sys.stderr)
+        return 2
 
     if args.write_marker:
         Path(args.write_marker).write_text(rel_res.format_hold_marker(), encoding="utf-8")
@@ -814,6 +824,38 @@ def _cmd_check_all(args: argparse.Namespace) -> int:
                 }
             )
             continue
+        if extra_p.is_file() and extra_p.suffix.lower() == ".json":
+            try:
+                json.loads(_safe_read_text(extra_p))
+            except (json.JSONDecodeError, OSError) as exc:
+                diagnostics.append(
+                    {
+                        "severity": "ERROR",
+                        "rule_id": "LIMBO-ARTIFACT-INVALID",
+                        "file": str(extra_p),
+                        "message": f"Failed to parse explicitly requested artifact JSON {extra_p}: {exc}",
+                    }
+                )
+                continue
+        elif extra_p.is_dir():
+            bad_child = False
+            for child in sorted(extra_p.glob("*.json")):
+                if child.name in config_json_names:
+                    continue
+                try:
+                    json.loads(_safe_read_text(child))
+                except (json.JSONDecodeError, OSError) as exc:
+                    diagnostics.append(
+                        {
+                            "severity": "ERROR",
+                            "rule_id": "LIMBO-ARTIFACT-INVALID",
+                            "file": str(child),
+                            "message": f"Failed to parse artifact JSON {child}: {exc}",
+                        }
+                    )
+                    bad_child = True
+            if bad_child:
+                continue
         if str(extra_p) not in artifact_candidates:
             artifact_candidates.append(str(extra_p))
 
@@ -920,18 +962,28 @@ def _cmd_check_all(args: argparse.Namespace) -> int:
         if rel_cfg_valid:
             if prov_ledger_path.is_file() and "anchors" not in rel_cfg:
                 rel_cfg["anchors"] = parse_provisional_ledger(_safe_read_text(prov_ledger_path))
-            rel_res = evaluate_release_gate(rel_cfg, cit_res)
-            rel_summary = rel_res.to_dict()
-            if not rel_res.release_ready:
-                for reason in rel_res.blocking_reasons:
-                    diagnostics.append(
-                        {
-                            "severity": "WARN",
-                            "rule_id": "LIMBO-RELEASE-HOLD",
-                            "file": rel_cfg_path.name if rel_cfg_path else "PROVISIONAL_LEDGER.md",
-                            "message": reason,
-                        }
-                    )
+            try:
+                rel_res = evaluate_release_gate(rel_cfg, cit_res)
+                rel_summary = rel_res.to_dict()
+                if not rel_res.release_ready:
+                    for reason in rel_res.blocking_reasons:
+                        diagnostics.append(
+                            {
+                                "severity": "WARN",
+                                "rule_id": "LIMBO-RELEASE-HOLD",
+                                "file": rel_cfg_path.name if rel_cfg_path else "PROVISIONAL_LEDGER.md",
+                                "message": reason,
+                            }
+                        )
+            except ValueError as exc:
+                diagnostics.append(
+                    {
+                        "severity": "ERROR",
+                        "rule_id": "LIMBO-RELEASE-CONFIG",
+                        "file": rel_cfg_path.name if rel_cfg_path else "PROVISIONAL_LEDGER.md",
+                        "message": f"Invalid release config: {exc}",
+                    }
+                )
 
     error_count = sum(1 for d in diagnostics if d["severity"] == "ERROR")
     warning_count = sum(1 for d in diagnostics if d["severity"] == "WARN")
