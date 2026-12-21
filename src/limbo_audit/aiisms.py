@@ -422,8 +422,10 @@ def _mask_regex(chars: list[str], pattern: re.Pattern[str]) -> None:
         _mask_span(chars, m.start(), m.end())
 
 
-def _mask_latex_comments(chars: list[str]) -> None:
-    """Mask unescaped ``%`` to end of line while preserving ``\\%``."""
+def _mask_latex_comments(chars: list[str], *, is_markdown: bool = False) -> None:
+    """Mask unescaped ``%`` to end of line while preserving ``\\%`` and numeric percentages."""
+    if is_markdown:
+        return
     n = len(chars)
     i = 0
     while i < n:
@@ -435,7 +437,7 @@ def _mask_latex_comments(chars: list[str]) -> None:
             while j >= 0 and chars[j] == "\\":
                 bs += 1
                 j -= 1
-            if bs % 2 == 0:
+            if bs % 2 == 0 and not (i > 0 and chars[i - 1].isdigit()):
                 while i < n and chars[i] != "\n":
                     chars[i] = " "
                     i += 1
@@ -567,7 +569,7 @@ def _mask_latex_commands_balanced(chars: list[str]) -> None:
 _ENV_TAG_RE = re.compile(r"\\(?:begin|end)\{[A-Za-z0-9_*]+\}(?:\[[^\]]*\])?")
 
 
-def mask_latex_and_markdown(text: str) -> str:
+def mask_latex_and_markdown(text: str, *, is_markdown: bool = False) -> str:
     """Mask comments, math, code/verbatim, citations, labels, and URLs with equal-length spaces.
 
     Newlines are always preserved so character offsets map 1-to-1 to original ``line:col``.
@@ -582,7 +584,7 @@ def mask_latex_and_markdown(text: str) -> str:
 
     # 2. Comments (HTML & unescaped LaTeX `%`)
     _mask_regex(chars, _HTML_COMMENT_RE)
-    _mask_latex_comments(chars)
+    _mask_latex_comments(chars, is_markdown=is_markdown)
 
     # 3. Display & inline math
     _mask_regex(chars, _MATH_ENV_RE)
@@ -887,7 +889,8 @@ def audit_aiisms(
                 normalized_allow.add(_rough_stem(cleaned))
 
     suppressed_lines = _find_suppressed_lines(text)
-    masked = mask_latex_and_markdown(text)
+    is_md = Path(filename).suffix.lower() in {".md", ".markdown", ".mdx", ".txt"} if filename else False
+    masked = mask_latex_and_markdown(text, is_markdown=is_md)
     line_starts = _build_line_starts(text)
     word_count = _count_prose_words(masked)
 

@@ -11,11 +11,14 @@ Generalizes ``Limbo/verify_citations.py`` into a reusable, pure-Python verificat
 """
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -521,6 +524,124 @@ def _http_probe(
     return False
 
 
+def _is_safe_http_url(url: str, *, resolve_dns: bool) -> bool:
+    """Return True iff ``url`` is an http(s) URL not targeting local/private/link-local hosts."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host == "localhost" or host.endswith((".localhost", ".local")):
+        return False
+
+    def _is_disallowed_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        return (
+            addr.is_private
+            or addr.is_loopback
+            or addr.is_link_local
+            or addr.is_multicast
+            or addr.is_reserved
+            or addr.is_unspecified
+        )
+
+    try:
+        return not _is_disallowed_ip(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+
+    if not resolve_dns:
+        return True
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        ip_str = sockaddr[0]
+        try:
+            if _is_disallowed_ip(ipaddress.ip_address(ip_str)):
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def _verify_arxiv_atom_query(
+    norm: str,
+    *,
+    timeout: float = 10.0,
+    max_retries: int = 3,
+    base_backoff: float = 0.5,
+    urlopen_fn: Callable[..., Any] | None = None,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> bool:
+    """GET ``export.arxiv.org/api/query`` and verify a matching non-error ``<entry>`` exists."""
+    opener = urlopen_fn or urllib.request.urlopen
+    headers = {"User-Agent": "limbo-audit/1.0 (+https://github.com/akarlin3/limboAudit)"}
+    enc = urllib.parse.quote(norm, safe="/.")
+    url = f"https://export.arxiv.org/api/query?id_list={enc}"
+    base_id = re.sub(r"v\d+$", "", norm, flags=re.IGNORECASE).lower()
+
+    for attempt in range(max_retries):
+        req = urllib.request.Request(url, method="GET", headers=headers)
+        try:
+            with opener(req, timeout=timeout) as resp:
+                status = int(getattr(resp, "status", 200))
+                if status in {429, 503} and attempt + 1 < max_retries:
+                    sleep_fn(base_backoff * (2**attempt))
+                    continue
+                if not (200 <= status < 300):
+                    return False
+                read_fn = getattr(resp, "read", None)
+                if not callable(read_fn):
+                    return False
+                body = read_fn(256 * 1024)
+                if not body:
+                    return False
+                if isinstance(body, str):
+                    body_bytes = body.encode("utf-8", errors="replace")
+                else:
+                    body_bytes = bytes(body)
+                try:
+                    root = ET.fromstring(body_bytes)
+                except ET.ParseError:
+                    return False
+                for elem in root.iter():
+                    local = elem.tag.rsplit("}", 1)[-1]
+                    if local != "entry":
+                        continue
+                    title_txt = ""
+                    id_txt = ""
+                    for child in elem:
+                        c_local = child.tag.rsplit("}", 1)[-1]
+                        if c_local == "title" and child.text:
+                            title_txt = child.text.strip().lower()
+                        elif c_local == "id" and child.text:
+                            id_txt = child.text.strip().lower()
+                    if title_txt == "error":
+                        return False
+                    if base_id and base_id in id_txt:
+                        return True
+                return False
+        except urllib.error.HTTPError as exc:
+            if exc.code in {429, 503} and attempt + 1 < max_retries:
+                sleep_fn(base_backoff * (2**attempt))
+                continue
+            return False
+        except Exception:
+            if attempt + 1 < max_retries:
+                sleep_fn(base_backoff * (2**attempt))
+                continue
+            return False
+    return False
+
+
 def check_identifier_online(
     kind: str,
     value: str,
@@ -548,12 +669,14 @@ def check_identifier_online(
         return _http_probe(f"https://api.crossref.org/works/{enc}", **kwargs)
     if kind_lc == "arxiv":
         enc = urllib.parse.quote(norm, safe="/.")
-        if _http_probe(f"https://export.arxiv.org/api/query?id_list={enc}", **kwargs):
+        if _http_probe(f"https://arxiv.org/abs/{enc}", **kwargs):
             return True
-        return _http_probe(f"https://arxiv.org/abs/{enc}", **kwargs)
+        return _verify_arxiv_atom_query(norm, **kwargs)
     if kind_lc == "pmid":
         return _http_probe(f"https://pubmed.ncbi.nlm.nih.gov/{norm}/", **kwargs)
     if kind_lc == "url":
+        if not _is_safe_http_url(norm, resolve_dns=(urlopen_fn is None)):
+            return False
         return _http_probe(norm, **kwargs)
     return False
 

@@ -282,11 +282,17 @@ _PM_RE = re.compile(
 
 
 def _strip_latex_comments(line: str) -> str:
-    """Strip unescaped LaTeX % comments while preserving \\%."""
+    """Strip unescaped LaTeX % comments while preserving \\% and numeric percentages."""
     i = 0
     while i < len(line):
-        if line[i] == "%" and (i == 0 or line[i - 1] != "\\"):
-            return line[:i]
+        if line[i] == "%":
+            bs = 0
+            j = i - 1
+            while j >= 0 and line[j] == "\\":
+                bs += 1
+                j -= 1
+            if bs % 2 == 0 and not (i > 0 and line[i - 1].isdigit()):
+                return line[:i]
         i += 1
     return line
 
@@ -330,11 +336,11 @@ def _can_express_mean(mean_val: float, decimals: int, n: int) -> bool:
     return False
 
 
-def _split_segments_with_lines(text: str) -> list[tuple[int, str]]:
+def _split_segments_with_lines(text: str, *, is_markdown: bool = False) -> list[tuple[int, str]]:
     """Split text into sentence/table-row segments paired with 1-indexed line numbers."""
     segments: list[tuple[int, str]] = []
     for line_idx, raw_line in enumerate(text.splitlines(), start=1):
-        clean = _strip_latex_comments(raw_line).strip()
+        clean = (raw_line if is_markdown else _strip_latex_comments(raw_line)).strip()
         if not clean:
             continue
         # Split long lines on sentence boundaries while keeping table rows intact
@@ -472,6 +478,7 @@ def audit_stat_consistency(
     manuscript_text: str,
     *,
     alpha: float = 0.05,
+    is_markdown: bool = False,
 ) -> StatCheckResult:
     """Run GRIM, test-statistic vs. p-value, and CI geometry checks on ``manuscript_text``."""
     findings: list[StatCheckFinding] = []
@@ -479,7 +486,7 @@ def audit_stat_consistency(
     stat_tests_checked = 0
     ci_checks = 0
 
-    segments = _split_segments_with_lines(manuscript_text)
+    segments = _split_segments_with_lines(manuscript_text, is_markdown=is_markdown)
 
     for line_num, seg in segments:
         is_one_tailed = bool(re.search(r"\bone[- ]?(?:tailed|sided)\b", seg, re.IGNORECASE))

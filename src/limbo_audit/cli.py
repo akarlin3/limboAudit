@@ -438,7 +438,8 @@ def _cmd_check_stats(args: argparse.Namespace) -> int:
             return 2
         chunks.append(_safe_read_text(p))
 
-    res = audit_stat_consistency("\n".join(chunks), alpha=float(args.alpha))
+    all_md = all(Path(t).suffix.lower() in {".md", ".markdown", ".mdx", ".txt"} for t in raw_targets)
+    res = audit_stat_consistency("\n".join(chunks), alpha=float(args.alpha), is_markdown=all_md)
     if args.json:
         print(json.dumps(res.to_dict(), indent=2))
     else:
