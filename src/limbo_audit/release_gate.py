@@ -11,6 +11,7 @@ Generalizes ``Augur/release_gate.py``, ``Augur/PROVISIONAL_LEDGER.md``,
 """
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -175,10 +176,13 @@ def evaluate_release_gate(
     locked_anchors: list[str] = []
 
     merged_anchors: dict[str, dict[str, Any]] = {}
-    if "provisional_ledger_md" in release_config and isinstance(
-        release_config["provisional_ledger_md"], str
-    ):
-        merged_anchors.update(parse_provisional_ledger(release_config["provisional_ledger_md"]))
+    if "provisional_ledger_md" in release_config and release_config["provisional_ledger_md"] is not None:
+        raw_ledger_md = release_config["provisional_ledger_md"]
+        if not isinstance(raw_ledger_md, str):
+            raise ValueError(
+                f"release_config['provisional_ledger_md'] must be a string; got {type(raw_ledger_md).__name__}."
+            )
+        merged_anchors.update(parse_provisional_ledger(raw_ledger_md))
 
     raw_anchors = release_config.get("anchors", {})
     if raw_anchors is not None:
@@ -281,6 +285,10 @@ def evaluate_release_gate(
             f"release_config['max_self_citation_fraction'] must be a number; got {type(raw_max_frac).__name__}."
         )
     max_self_frac = float(raw_max_frac)
+    if not math.isfinite(max_self_frac) or not (0.0 <= max_self_frac <= 1.0):
+        raise ValueError(
+            f"release_config['max_self_citation_fraction'] must be a finite number in [0, 1]; got {raw_max_frac!r}."
+        )
     self_count, total_refs, self_frac = _count_self_citations(citations_result, release_config)
     enforce_self_cap = bool(
         release_config.get(
