@@ -113,3 +113,46 @@ def test_online_arxiv_rejects_empty_and_error_atom_feeds_and_blocks_ssrf() -> No
     ):
         assert check_identifier_online("url", bad_url, urlopen_fn=_should_not_call) is False
     assert called is False
+
+
+def test_safe_redirect_handler_blocks_unsafe_hops_and_allows_public_ip(monkeypatch) -> None:
+    import socket
+    import urllib.request
+
+    from limbo_audit import citations
+
+    handler = citations._SafeRedirectHandler()
+    req = urllib.request.Request("https://example.org/paper")
+    fp = io.BytesIO(b"")
+
+    def _fake_getaddrinfo(host, port, *args, **kwargs):
+        if host in {"public.example.org", "93.184.216.34"}:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 80))]
+        if host == "rebind.example.org":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", port or 80))]
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host, port or 80))]
+
+    monkeypatch.setattr(citations.socket, "getaddrinfo", _fake_getaddrinfo)
+
+    for bad_target in (
+        "http://169.254.169.254/latest/meta-data/",
+        "http://127.0.0.1/admin",
+        "http://localhost:8080/internal",
+        "ftp://public.example.org/file",
+        "http://rebind.example.org/secret",
+        "//127.0.0.1/relative-bypass",
+    ):
+        raised = False
+        try:
+            handler.redirect_request(req, fp, 302, "Found", {}, bad_target)
+        except urllib.error.URLError as exc:
+            raised = "SSRF" in str(exc)
+        assert raised is True, f"Expected redirect to {bad_target!r} to be blocked"
+
+    allowed = handler.redirect_request(
+        req, fp, 302, "Found", {}, "https://public.example.org/final"
+    )
+    assert allowed is not None
+    assert allowed.full_url == "https://public.example.org/final"
+    assert citations._SAFE_HTTP_OPENER is not None
+
