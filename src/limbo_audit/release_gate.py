@@ -181,23 +181,37 @@ def evaluate_release_gate(
         merged_anchors.update(parse_provisional_ledger(release_config["provisional_ledger_md"]))
 
     raw_anchors = release_config.get("anchors", {})
-    if isinstance(raw_anchors, Mapping):
+    if raw_anchors is not None:
+        if not isinstance(raw_anchors, Mapping):
+            raise ValueError(
+                f"release_config['anchors'] must be a mapping; got {type(raw_anchors).__name__}."
+            )
         for name, cfg in raw_anchors.items():
-            if isinstance(cfg, Mapping):
-                merged_anchors[str(name)] = dict(cfg)
+            if not isinstance(cfg, Mapping):
+                raise ValueError(
+                    f"release_config['anchors'][{name!r}] must be a mapping; got {type(cfg).__name__}."
+                )
+            merged_anchors[str(name)] = dict(cfg)
 
     raw_conditions = release_config.get("conditions", {})
-    if isinstance(raw_conditions, Mapping):
+    if raw_conditions is not None:
+        if not isinstance(raw_conditions, Mapping):
+            raise ValueError(
+                f"release_config['conditions'] must be a mapping; got {type(raw_conditions).__name__}."
+            )
         for cond_name, cfg in raw_conditions.items():
-            if isinstance(cfg, Mapping):
-                satisfied = bool(cfg.get("satisfied", False))
-                merged_anchors[str(cond_name)] = {
-                    "status": "LOCKED" if satisfied else "PROVISIONAL",
-                    "published": satisfied,
-                    "doi": cfg.get("doi"),
-                    "load_bearing": bool(cfg.get("blocks_release", True)),
-                    "requires_doi": bool(cfg.get("requires_doi", satisfied and "doi" in cfg)),
-                }
+            if not isinstance(cfg, Mapping):
+                raise ValueError(
+                    f"release_config['conditions'][{cond_name!r}] must be a mapping; got {type(cfg).__name__}."
+                )
+            satisfied = bool(cfg.get("satisfied", False))
+            merged_anchors[str(cond_name)] = {
+                "status": "LOCKED" if satisfied else "PROVISIONAL",
+                "published": satisfied,
+                "doi": cfg.get("doi"),
+                "load_bearing": bool(cfg.get("blocks_release", True)),
+                "requires_doi": bool(cfg.get("requires_doi", satisfied and "doi" in cfg)),
+            }
 
     # 1. Evaluate upstream anchor holds and anti-fabrication DOI rules
     for name, a in merged_anchors.items():
