@@ -281,6 +281,8 @@ def _load_artifacts_and_claims(
                 artifacts[child.name] = loaded_child
                 artifacts[str(child)] = loaded_child
         elif p.is_file():
+            if p.name in skip_names:
+                continue
             try:
                 loaded = json.loads(_safe_read_text(p))
             except (json.JSONDecodeError, OSError):
@@ -306,10 +308,11 @@ def _load_artifacts_and_claims(
         cp = Path(claims_path)
         try:
             loaded_claims = json.loads(_safe_read_text(cp))
-        except (json.JSONDecodeError, OSError):
-            loaded_claims = {}
-        claims_map: dict[str, Any] = loaded_claims if isinstance(loaded_claims, dict) else {}
-        return artifacts, claims_map, bundled_digests
+        except (json.JSONDecodeError, OSError) as exc:
+            raise ValueError(f"Failed to parse claims mapping {cp}: {exc}") from exc
+        if not isinstance(loaded_claims, dict):
+            raise ValueError(f"Claims mapping must be a JSON object: {cp}")
+        return artifacts, loaded_claims, bundled_digests
 
     if bundled_claims:
         return artifacts, bundled_claims, bundled_digests
@@ -369,9 +372,13 @@ def _cmd_check_numbers(args: argparse.Namespace) -> int:
         print(f"ERROR: Claims mapping file not found: {args.claims}", file=sys.stderr)
         return 2
 
-    artifacts, claims_map, digests = _load_artifacts_and_claims(
-        combined_tex, args.artifacts, args.claims
-    )
+    try:
+        artifacts, claims_map, digests = _load_artifacts_and_claims(
+            combined_tex, args.artifacts, args.claims
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     result = audit_numerical_consistency(
         manuscript_text=combined_tex,
         macros_or_claims=claims_map,
@@ -729,13 +736,23 @@ def _cmd_check_all(args: argparse.Namespace) -> int:
                 )
             return _emit_no_manuscript_error(project_dir, as_json=bool(args.json))
 
-    explicit_bibs = [Path(b) for b in (getattr(args, "bib", None) or []) if b]
-    if explicit_bibs:
-        bib_files = [b for b in explicit_bibs if b.is_file()]
-
     combined_prose = "\n".join(_safe_read_text(p) for p in manuscript_files)
     primary_file = manuscript_files[0].name
     diagnostics: list[dict[str, Any]] = []
+
+    explicit_bibs = [Path(b) for b in (getattr(args, "bib", None) or []) if b]
+    if explicit_bibs:
+        missing_bibs = [b for b in explicit_bibs if not b.is_file()]
+        for mb in missing_bibs:
+            diagnostics.append(
+                {
+                    "severity": "ERROR",
+                    "rule_id": "LIMBO-CITATION-MISSING-BIB",
+                    "file": str(mb),
+                    "message": f"Explicitly requested bibliography file not found: {mb}",
+                }
+            )
+        bib_files = [b for b in explicit_bibs if b.is_file()]
 
     # 1. Citations Gate
     cit_summary: dict[str, Any] | None = None
@@ -772,8 +789,16 @@ def _cmd_check_all(args: argparse.Namespace) -> int:
         sub_p = project_dir / sub_name
         if sub_p.is_dir() and list(sub_p.glob("*.json")):
             artifact_candidates.append(str(sub_p))
+    config_json_names = set(_NON_ARTIFACT_JSON) | {
+        "audit-baseline.json",
+        "audit-lock.json",
+        "claims.json",
+        "release.json",
+        "release_config.json",
+        ".limbo-audit.json",
+    }
     for top_json in sorted(project_dir.glob("*.json")):
-        if top_json.name not in _NON_ARTIFACT_JSON:
+        if top_json.name not in config_json_names:
             artifact_candidates.append(str(top_json))
     for extra_art in getattr(args, "artifacts", None) or []:
         if extra_art and Path(extra_art).exists() and str(Path(extra_art)) not in artifact_candidates:
@@ -785,9 +810,20 @@ def _cmd_check_all(args: argparse.Namespace) -> int:
     macros = parse_latex_macros(combined_prose)
 
     if (artifact_candidates and (claims_arg or inline_traces or macros)) or claims_arg or inline_traces:
-        artifacts_map, claims_map, digests_map = _load_artifacts_and_claims(
-            combined_prose, artifact_candidates, claims_arg
-        )
+        try:
+            artifacts_map, claims_map, digests_map = _load_artifacts_and_claims(
+                combined_prose, artifact_candidates, claims_arg
+            )
+        except ValueError as exc:
+            artifacts_map, claims_map, digests_map = {}, {}, None
+            diagnostics.append(
+                {
+                    "severity": "ERROR",
+                    "rule_id": "LIMBO-CLAIMS-CONFIG",
+                    "file": claims_p.name if claims_arg else primary_file,
+                    "message": str(exc),
+                }
+            )
         # Re-key relative subdir paths like `results/cp3.json`
         for sub_name in ("results", "artifacts", "outputs"):
             sub_p = project_dir / sub_name

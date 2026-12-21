@@ -342,10 +342,15 @@ def assert_baseline(
 ) -> tuple[bool, list[str]]:
     """Verify ``report`` against a locked ``audit-baseline.json`` scientific regression ratchet."""
     p = Path(baseline_path)
-    if not p.exists():
+    if not p.is_file():
         return (False, [f"Baseline file not found: {p}"])
 
-    baseline = json.loads(p.read_text(encoding="utf-8"))
+    try:
+        baseline = json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        return (False, [f"Failed to parse baseline JSON {p}: {exc}"])
+    if not isinstance(baseline, dict):
+        return (False, [f"Baseline file must be a JSON object: {p}"])
     drifts: list[str] = []
 
     for field in ("package", "version", "suite", "stage_role", "status", "verdict", "seed"):
