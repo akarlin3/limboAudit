@@ -485,6 +485,29 @@ def parse_claims_ledger(ledger_text: str) -> dict[str, LedgerClaim]:
     return claims
 
 
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every redirect hop against ``_is_safe_http_url`` before following."""
+
+    def redirect_request(  # type: ignore[override]
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        resolved_url = urllib.parse.urljoin(req.full_url, newurl)
+        if not _is_safe_http_url(resolved_url, resolve_dns=True):
+            raise urllib.error.URLError(
+                f"Unsafe redirect target blocked by SSRF guard: {resolved_url}"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, resolved_url)
+
+
+_SAFE_HTTP_OPENER = urllib.request.build_opener(_SafeRedirectHandler)
+
+
 def _http_probe(
     url: str,
     *,
@@ -495,7 +518,7 @@ def _http_probe(
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> bool:
     """Probe ``url`` with HEAD then GET, retrying transient 429/503 responses with backoff."""
-    opener = urlopen_fn or urllib.request.urlopen
+    opener = urlopen_fn or _SAFE_HTTP_OPENER.open
     headers = {"User-Agent": "limbo-audit/1.0 (+https://github.com/akarlin3/limboAudit)"}
 
     for method in ("HEAD", "GET"):
@@ -582,7 +605,7 @@ def _verify_arxiv_atom_query(
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> bool:
     """GET ``export.arxiv.org/api/query`` and verify a matching non-error ``<entry>`` exists."""
-    opener = urlopen_fn or urllib.request.urlopen
+    opener = urlopen_fn or _SAFE_HTTP_OPENER.open
     headers = {"User-Agent": "limbo-audit/1.0 (+https://github.com/akarlin3/limboAudit)"}
     enc = urllib.parse.quote(norm, safe="/.")
     url = f"https://export.arxiv.org/api/query?id_list={enc}"
