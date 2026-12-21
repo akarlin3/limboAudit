@@ -11,6 +11,7 @@ from typing import Any
 from .aiisms import AiismAuditResult, audit_aiisms, merge_aiism_results, read_text_resilient
 from .audit import PACKAGE_VERSION, assert_baseline, run_audit, write_baseline
 from .bookmarklet import build_bookmarklet, package_extension_zip, render_bookmarklet_html
+from .ci_summary import _NON_ARTIFACT_JSON
 from .citations import audit_citations, extract_prose_citations
 from .consistency import (
     audit_numerical_consistency,
@@ -190,7 +191,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
 
 def _cmd_check_citations(args: argparse.Namespace) -> int:
     bib_path = Path(args.bib)
-    if not bib_path.exists():
+    if not bib_path.is_file():
         print(f"ERROR: BibTeX file not found: {bib_path}", file=sys.stderr)
         return 2
 
@@ -206,7 +207,7 @@ def _cmd_check_citations(args: argparse.Namespace) -> int:
                 as_json=bool(args.json),
             )
         p = Path(p_str)
-        if not p.exists():
+        if not p.is_file():
             print(f"ERROR: Manuscript file not found: {p}", file=sys.stderr)
             return 2
         prose_chunks.append(_safe_read_text(p))
@@ -214,7 +215,7 @@ def _cmd_check_citations(args: argparse.Namespace) -> int:
     ledger_text: str | None = None
     if args.ledger:
         lp = Path(args.ledger)
-        if not lp.exists():
+        if not lp.is_file():
             print(f"ERROR: Claims ledger not found: {lp}", file=sys.stderr)
             return 2
         ledger_text = _safe_read_text(lp)
@@ -253,21 +254,37 @@ def _load_artifacts_and_claims(
     claims_path: str | None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, str] | None]:
     """Load artifact JSON files and infer/load claim mappings for ``check-numbers``."""
+    from .ci_summary import _NON_ARTIFACT_JSON
+
     artifacts: dict[str, Any] = {}
     bundled_claims: dict[str, Any] = {}
     bundled_digests: dict[str, str] | None = None
+    skip_names = set(_NON_ARTIFACT_JSON) | {
+        "audit-baseline.json",
+        "audit-lock.json",
+        "claims.json",
+        "release.json",
+        "release_config.json",
+        ".limbo-audit.json",
+    }
 
     for raw_p in artifact_paths:
         p = Path(raw_p)
         if p.is_dir():
             for child in sorted(p.glob("*.json")):
-                if child.name in {"audit-baseline.json", "audit-lock.json", "claims.json", "release.json", "release_config.json"}:
+                if child.name in skip_names:
                     continue
-                loaded_child = json.loads(_safe_read_text(child))
+                try:
+                    loaded_child = json.loads(_safe_read_text(child))
+                except (json.JSONDecodeError, OSError):
+                    continue
                 artifacts[child.name] = loaded_child
                 artifacts[str(child)] = loaded_child
-        else:
-            loaded = json.loads(_safe_read_text(p))
+        elif p.is_file():
+            try:
+                loaded = json.loads(_safe_read_text(p))
+            except (json.JSONDecodeError, OSError):
+                continue
             if (
                 isinstance(loaded, dict)
                 and "artifacts" in loaded
@@ -275,7 +292,9 @@ def _load_artifacts_and_claims(
                 and ("claims" in loaded or "macros" in loaded)
             ):
                 artifacts.update(loaded["artifacts"])
-                bundled_claims.update(loaded.get("claims") or loaded.get("macros") or {})
+                raw_bc = loaded.get("claims") or loaded.get("macros") or {}
+                if isinstance(raw_bc, dict):
+                    bundled_claims.update(raw_bc)
                 if isinstance(loaded.get("artifact_digests"), dict):
                     bundled_digests = dict(loaded["artifact_digests"])
             else:
@@ -285,7 +304,11 @@ def _load_artifacts_and_claims(
 
     if claims_path:
         cp = Path(claims_path)
-        claims_map: dict[str, Any] = json.loads(_safe_read_text(cp))
+        try:
+            loaded_claims = json.loads(_safe_read_text(cp))
+        except (json.JSONDecodeError, OSError):
+            loaded_claims = {}
+        claims_map: dict[str, Any] = loaded_claims if isinstance(loaded_claims, dict) else {}
         return artifacts, claims_map, bundled_digests
 
     if bundled_claims:
@@ -326,13 +349,13 @@ def _cmd_check_numbers(args: argparse.Namespace) -> int:
     tex_chunks: list[str] = []
     if args.numbers_tex:
         np_path = Path(args.numbers_tex)
-        if not np_path.exists():
+        if not np_path.is_file():
             print(f"ERROR: numbers.tex file not found: {np_path}", file=sys.stderr)
             return 2
         tex_chunks.append(_safe_read_text(np_path))
 
     tex_path = Path(args.tex)
-    if not tex_path.exists():
+    if not tex_path.is_file():
         print(f"ERROR: Manuscript file not found: {tex_path}", file=sys.stderr)
         return 2
     tex_chunks.append(_safe_read_text(tex_path))
@@ -342,7 +365,7 @@ def _cmd_check_numbers(args: argparse.Namespace) -> int:
         if not Path(ap).exists():
             print(f"ERROR: Artifact path not found: {ap}", file=sys.stderr)
             return 2
-    if args.claims and not Path(args.claims).exists():
+    if args.claims and not Path(args.claims).is_file():
         print(f"ERROR: Claims mapping file not found: {args.claims}", file=sys.stderr)
         return 2
 
@@ -397,7 +420,7 @@ def _cmd_check_stats(args: argparse.Namespace) -> int:
                 as_json=bool(args.json),
             )
         p = Path(raw_t)
-        if not p.exists():
+        if not p.is_file():
             print(f"ERROR: Manuscript file not found: {p}", file=sys.stderr)
             return 2
         chunks.append(_safe_read_text(p))
@@ -543,8 +566,8 @@ def _cmd_check_aiisms(args: argparse.Namespace) -> int:
 def _cmd_check_release(args: argparse.Namespace) -> int:
     cfg_path = Path(args.config)
     bib_path = Path(args.bib)
-    if not cfg_path.exists() or not bib_path.exists():
-        missing = cfg_path if not cfg_path.exists() else bib_path
+    if not cfg_path.is_file() or not bib_path.is_file():
+        missing = cfg_path if not cfg_path.is_file() else bib_path
         print(f"ERROR: File not found: {missing}", file=sys.stderr)
         return 2
 
@@ -558,6 +581,13 @@ def _cmd_check_release(args: argparse.Namespace) -> int:
             as_json=bool(args.json),
         )
 
+    if args.tex and not Path(args.tex).is_file():
+        print(f"ERROR: File not found: {args.tex}", file=sys.stderr)
+        return 2
+    if args.ledger and not Path(args.ledger).is_file():
+        print(f"ERROR: File not found: {args.ledger}", file=sys.stderr)
+        return 2
+
     prose_text = _safe_read_text(Path(args.tex)) if args.tex else ""
     ledger_text = _safe_read_text(Path(args.ledger)) if args.ledger else None
     cit_res = audit_citations(
@@ -566,7 +596,14 @@ def _cmd_check_release(args: argparse.Namespace) -> int:
         ledger_text=ledger_text,
         check_unused=bool(args.tex),
     )
-    rel_cfg = json.loads(_safe_read_text(cfg_path))
+    try:
+        rel_cfg = json.loads(_safe_read_text(cfg_path))
+    except (json.JSONDecodeError, OSError) as exc:
+        print(f"ERROR: Failed to parse release config {cfg_path}: {exc}", file=sys.stderr)
+        return 2
+    if not isinstance(rel_cfg, dict):
+        print(f"ERROR: Release config must be a JSON object: {cfg_path}", file=sys.stderr)
+        return 2
     rel_res = evaluate_release_gate(rel_cfg, cit_res)
 
     if args.write_marker:
@@ -736,14 +773,7 @@ def _cmd_check_all(args: argparse.Namespace) -> int:
         if sub_p.is_dir() and list(sub_p.glob("*.json")):
             artifact_candidates.append(str(sub_p))
     for top_json in sorted(project_dir.glob("*.json")):
-        if top_json.name not in {
-            "audit-baseline.json",
-            "audit-lock.json",
-            "claims.json",
-            "release.json",
-            "release_config.json",
-            ".limbo-audit.json",
-        }:
+        if top_json.name not in _NON_ARTIFACT_JSON:
             artifact_candidates.append(str(top_json))
     for extra_art in getattr(args, "artifacts", None) or []:
         if extra_art and Path(extra_art).exists() and str(Path(extra_art)) not in artifact_candidates:
@@ -811,23 +841,48 @@ def _cmd_check_all(args: argparse.Namespace) -> int:
             break
     prov_ledger_path = project_dir / "PROVISIONAL_LEDGER.md"
     if (rel_cfg_path is not None or prov_ledger_path.is_file()) and cit_res is not None:
-        rel_cfg: dict[str, Any] = (
-            json.loads(_safe_read_text(rel_cfg_path)) if rel_cfg_path is not None else {}
-        )
-        if prov_ledger_path.is_file() and "anchors" not in rel_cfg:
-            rel_cfg["anchors"] = parse_provisional_ledger(_safe_read_text(prov_ledger_path))
-        rel_res = evaluate_release_gate(rel_cfg, cit_res)
-        rel_summary = rel_res.to_dict()
-        if not rel_res.release_ready:
-            for reason in rel_res.blocking_reasons:
+        rel_cfg: dict[str, Any] = {}
+        rel_cfg_valid = True
+        if rel_cfg_path is not None:
+            try:
+                loaded_rel_cfg = json.loads(_safe_read_text(rel_cfg_path))
+                if isinstance(loaded_rel_cfg, dict):
+                    rel_cfg = loaded_rel_cfg
+                else:
+                    rel_cfg_valid = False
+                    diagnostics.append(
+                        {
+                            "severity": "ERROR",
+                            "rule_id": "LIMBO-RELEASE-CONFIG",
+                            "file": rel_cfg_path.name,
+                            "message": f"Release config must be a JSON object: {rel_cfg_path.name}",
+                        }
+                    )
+            except (json.JSONDecodeError, OSError) as exc:
+                rel_cfg_valid = False
                 diagnostics.append(
                     {
-                        "severity": "WARN",
-                        "rule_id": "LIMBO-RELEASE-HOLD",
-                        "file": rel_cfg_path.name if rel_cfg_path else "PROVISIONAL_LEDGER.md",
-                        "message": reason,
+                        "severity": "ERROR",
+                        "rule_id": "LIMBO-RELEASE-CONFIG",
+                        "file": rel_cfg_path.name,
+                        "message": f"Failed to parse release config {rel_cfg_path.name}: {exc}",
                     }
                 )
+        if rel_cfg_valid:
+            if prov_ledger_path.is_file() and "anchors" not in rel_cfg:
+                rel_cfg["anchors"] = parse_provisional_ledger(_safe_read_text(prov_ledger_path))
+            rel_res = evaluate_release_gate(rel_cfg, cit_res)
+            rel_summary = rel_res.to_dict()
+            if not rel_res.release_ready:
+                for reason in rel_res.blocking_reasons:
+                    diagnostics.append(
+                        {
+                            "severity": "WARN",
+                            "rule_id": "LIMBO-RELEASE-HOLD",
+                            "file": rel_cfg_path.name if rel_cfg_path else "PROVISIONAL_LEDGER.md",
+                            "message": reason,
+                        }
+                    )
 
     error_count = sum(1 for d in diagnostics if d["severity"] == "ERROR")
     warning_count = sum(1 for d in diagnostics if d["severity"] == "WARN")

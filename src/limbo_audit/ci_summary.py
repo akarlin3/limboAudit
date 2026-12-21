@@ -213,18 +213,31 @@ def scan_figures(tex_files: Sequence[Path], root: Path) -> tuple[int, list[dict[
     """Return ``(figure_count, findings)`` for ``\\includegraphics`` targets missing on disk."""
     total = 0
     findings: list[dict[str, Any]] = []
+    root_res = root.resolve()
     for tex in tex_files:
+        if not tex.is_file():
+            continue
+        tex_dir = tex.parent.resolve()
+        allowed_roots = (tex_dir, root_res)
         text = tex.read_text(encoding="utf-8", errors="replace")
-        graphics_dirs = [tex.parent]
+        graphics_dirs = [tex_dir]
         gp = re.search(r"\\graphicspath\s*\{((?:\{[^}]*\})+)\}", text)
         if gp:
-            graphics_dirs += [tex.parent / d for d in re.findall(r"\{([^}]*)\}", gp.group(1))]
+            for d in re.findall(r"\{([^}]*)\}", gp.group(1)):
+                if not d or Path(d).is_absolute():
+                    continue
+                try:
+                    gd = (tex_dir / d).resolve()
+                    if any(gd.is_relative_to(ar) for ar in allowed_roots):
+                        graphics_dirs.append(gd)
+                except (OSError, ValueError):
+                    continue
         for lineno, line in enumerate(text.splitlines(), start=1):
             code = re.split(r"(?<!\\)%", line, maxsplit=1)[0]
             for m in _INCLUDEGRAPHICS_RE.finditer(code):
                 total += 1
                 target = m.group(1).strip()
-                if _figure_exists(target, graphics_dirs, root):
+                if _figure_exists(target, graphics_dirs, root_res, allowed_roots=allowed_roots):
                     continue
                 findings.append(
                     {
@@ -241,13 +254,31 @@ def scan_figures(tex_files: Sequence[Path], root: Path) -> tuple[int, list[dict[
     return total, findings
 
 
-def _figure_exists(target: str, dirs: Sequence[Path], root: Path) -> bool:
-    for base in [*dirs, root]:
-        cand = base / target
-        if cand.is_file():
-            return True
-        if not cand.suffix and any(cand.with_suffix(ext).is_file() for ext in _GRAPHICS_EXTS):
-            return True
+def _figure_exists(
+    target: str,
+    dirs: Sequence[Path],
+    root: Path,
+    *,
+    allowed_roots: Sequence[Path] | None = None,
+) -> bool:
+    if not target or Path(target).is_absolute():
+        return False
+    root_res = root.resolve()
+    roots = tuple(allowed_roots) if allowed_roots is not None else (root_res,)
+    for base in [*dirs, root_res]:
+        try:
+            cand = (base / target).resolve()
+            if not any(cand.is_relative_to(ar) for ar in roots):
+                continue
+            if cand.is_file():
+                return True
+            if not cand.suffix:
+                for ext in _GRAPHICS_EXTS:
+                    cand_ext = cand.with_suffix(ext).resolve()
+                    if any(cand_ext.is_relative_to(ar) for ar in roots) and cand_ext.is_file():
+                        return True
+        except (OSError, ValueError):
+            continue
     return False
 
 
@@ -584,11 +615,12 @@ def render_sarif(report: CISummaryReport, *, uri_base: Path | None = None) -> di
 
 
 def write_github_outputs(report: CISummaryReport, sarif_path: str, output_file: str) -> None:
+    safe_sarif = sarif_path.replace("\r", "").replace("\n", "")
     with open(output_file, "a", encoding="utf-8") as fh:
         fh.write(f"readiness-score={report.score}\n")
         fh.write(f"status={report.status}\n")
         fh.write(f"total-findings={report.total_findings}\n")
-        fh.write(f"sarif-path={sarif_path}\n")
+        fh.write(f"sarif-path={safe_sarif}\n")
 
 
 # --------------------------------------------------------------- CLI
