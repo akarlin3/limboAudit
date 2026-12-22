@@ -26,7 +26,7 @@ _LATEX_NEWCOMMAND_RE = re.compile(
     r"(?:[^\n%]*%\s*(?:@trace|trace:|source:)\s*(\S+))?"
 )
 _LATEX_NUM_MACRO_USE_RE = re.compile(r"\\(num[A-Za-z0-9]+)\b")
-_KEYPATH_STEP_RE = re.compile(r"([^\.\[\]/]+)|\[(\d+)\]")
+_KEYPATH_STEP_RE = re.compile(r"([^\.\[\]/]+)|\[(-?\d+)\]")
 
 
 def compute_artifact_sha256(artifact_obj: Any) -> str:
@@ -122,7 +122,12 @@ def resolve_artifact_keypath(
     if not inner_path:
         return (True, cur, art_key)
 
+    end = 0
     for step in _KEYPATH_STEP_RE.finditer(inner_path):
+        separator = inner_path[end:step.start()]
+        if separator not in (".", "/") and (separator or (end and step.group(1) is not None)):
+            return (False, None, art_key)
+        end = step.end()
         prop, idx_str = step.group(1), step.group(2)
         if prop is not None:
             if isinstance(cur, Mapping) and prop in cur:
@@ -135,6 +140,8 @@ def resolve_artifact_keypath(
                 cur = cur[idx]
             else:
                 return (False, None, art_key)
+    if end != len(inner_path):
+        return (False, None, art_key)
     return (True, cur, art_key)
 
 
@@ -312,7 +319,11 @@ def audit_numerical_consistency(
         ms_raw: str | None = None
         pattern = spec.get("pattern")
         if pattern:
-            pm = re.search(str(pattern), manuscript_text)
+            try:
+                pm = re.search(str(pattern), manuscript_text)
+            except (re.error, OverflowError) as exc:
+                failures.append(f"[invalid-pattern] {label}: {exc}")
+                continue
             if pm:
                 ms_raw = pm.group(1) if pm.lastindex else pm.group(0)
             else:
@@ -349,7 +360,11 @@ def audit_numerical_consistency(
                 )
                 continue
 
-        scale = float(spec.get("scale", 1.0))
+        try:
+            scale = float(spec.get("scale", 1.0))
+        except (TypeError, ValueError, OverflowError) as exc:
+            failures.append(f"[invalid-scale] {label}: {exc}")
+            continue
         fmt = spec.get("fmt")
 
         # Compare numeric or verbatim string
@@ -366,9 +381,13 @@ def audit_numerical_consistency(
         if fmt is not None and art_num is not None:
             fmt_str = str(fmt)
             try:
-                expected_formatted = fmt_str.format(art_num)
-            except ValueError:
-                expected_formatted = fmt_str.format(int(round(art_num)))
+                try:
+                    expected_formatted = fmt_str.format(art_num)
+                except ValueError:
+                    expected_formatted = fmt_str.format(int(round(art_num)))
+            except (ValueError, IndexError, KeyError, AttributeError, TypeError, OverflowError) as exc:
+                failures.append(f"[invalid-fmt] {label}: {exc}")
+                continue
             expected_num = _normalize_numeric_token(expected_formatted)
             norm_ms_str = ms_raw.strip().replace("−", "-")
             norm_exp_str = expected_formatted.strip().replace("−", "-")
