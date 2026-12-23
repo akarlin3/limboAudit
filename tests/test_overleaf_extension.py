@@ -312,3 +312,29 @@ def test_pi_memo_contents() -> None:
     assert "NOT-OD-21-013" in memo
     assert "$650" in memo and "$2,450" in memo and "P-Card" in memo
     assert "https://averycorp.org/services.html" in memo
+
+
+@needs_node
+def test_scanner_commented_abstract_escaped_braces_proto_keys_and_ascii_ineq() -> None:
+    commented_abs = (
+        "% \\begin{abstract}\n% old\n% \\end{abstract}\n"
+        "\\begin{abstract}\n" + " ".join(["word"] * 200) + "\n\\end{abstract}\n"
+    )
+    escaped_abs = (
+        "\\abstract{escaped \\} % {\n" + " ".join(["word"] * 160) + "}\n"
+    )
+    proto_bib = "@article{constructor, doi={10.1000/a}}\n@article{toString, doi={10.1000/b}}\n"
+    proto_tex = "See \\ref{toString} and \\ref{constructor}; significant at p <= 0.05 and p >= 0.10.\n"
+    r_cabs, r_eabs, r_bib, r_tex, r_venue = _scan(
+        {"text": commented_abs, "opts": {"venue": "Nature"}},
+        {"text": escaped_abs, "opts": {"venue": "Nature"}},
+        {"text": proto_bib, "opts": {}},
+        {"text": proto_tex, "opts": {}},
+        {"text": "p = 0.043.\n", "opts": {"venue": "constructor"}},
+    )
+    assert r_cabs["wordCount"]["words"] == 200 and r_cabs["wordCount"]["line"] == 4
+    assert r_eabs["wordCount"]["words"] == 161
+    assert r_bib["findings"] == []
+    assert [f["rule"] for f in r_tex["findings"]].count("ref-external") == 2
+    assert [f["rule"] for f in r_tex["findings"]].count("p-hardcoded") == 2
+    assert r_venue["venue"] == "MRM"

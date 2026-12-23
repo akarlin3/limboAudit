@@ -42,7 +42,7 @@
   };
 
   var SP = '(?:\\s|\\\\[,;:! ]|~|\\$)*';
-  var P_RE = new RegExp('(^|[^A-Za-z\\\\])[pP]' + SP + '(=|<|>|\\\\leq?|\\\\geq?|\\\\lt|\\\\gt|\\u2264|\\u2265)' + SP + '(0?\\.\\d+)', 'g');
+  var P_RE = new RegExp('(^|[^A-Za-z\\\\])[pP]' + SP + '(=|<=|>=|<|>|\\\\leq?|\\\\geq?|\\\\lt|\\\\gt|\\u2264|\\u2265)' + SP + '(0?\\.\\d+)', 'g');
   var R_RE = new RegExp('(^|[^A-Za-z\\\\])r' + SP + '(?:\\(\\s*\\d+\\s*\\))?' + SP + '=' + SP + '(-|\\u2212)?(0?\\.\\d+|1\\.0+)\\b', 'g');
   var N_RE = new RegExp('(^|[^A-Za-z\\\\])([Nn])' + SP + '=' + SP + '(\\d[\\d,]*)', 'g');
   var PM_RE = new RegExp('(\\d+(?:\\.\\d+)?)' + SP + '(\\u00B1|\\\\pm\\b|\\+/-)' + SP + '(\\d+(?:\\.\\d+)?)', 'g');
@@ -139,23 +139,39 @@
     return n;
   }
 
-  function findAbstract(text) {
-    var m = /\\begin\{abstract\}([\s\S]*?)\\end\{abstract\}/.exec(text);
-    if (m) {
-      return { body: m[1], index: m.index };
+  function isEscaped(s, idx) {
+    var bs = 0;
+    var j = idx - 1;
+    while (j >= 0 && s.charAt(j) === '\\') {
+      bs++;
+      j--;
     }
-    var idx = text.search(/\\abstract\s*\{/);
+    return bs % 2 === 1;
+  }
+
+  function findAbstract(text) {
+    var lines = text.split('\n');
+    var maskedLines = [];
+    for (var li = 0; li < lines.length; li++) {
+      maskedLines.push(maskComment(lines[li]));
+    }
+    var masked = maskedLines.join('\n');
+    var m = /\\begin\{abstract\}([\s\S]*?)\\end\{abstract\}/.exec(masked);
+    if (m) {
+      return { body: m[1], index: m.index, line: lineOfIndex(masked, m.index) };
+    }
+    var idx = masked.search(/\\abstract\s*\{/);
     if (idx >= 0) {
-      var start = text.indexOf('{', idx);
+      var start = masked.indexOf('{', idx);
       var depth = 0;
-      for (var i = start; i < text.length; i++) {
-        var c = text.charAt(i);
-        if (c === '{') {
+      for (var i = start; i < masked.length; i++) {
+        var c = masked.charAt(i);
+        if (c === '{' && !isEscaped(masked, i)) {
           depth++;
-        } else if (c === '}') {
+        } else if (c === '}' && !isEscaped(masked, i)) {
           depth--;
           if (depth === 0) {
-            return { body: text.slice(start + 1, i), index: idx };
+            return { body: masked.slice(start + 1, i), index: idx, line: lineOfIndex(masked, idx) };
           }
         }
       }
@@ -207,7 +223,7 @@
 
   function scanBib(text, push, opts) {
     var entries = parseBibEntries(text);
-    var seen = {};
+    var seen = Object.create(null);
     for (var i = 0; i < entries.length; i++) {
       var e = entries[i];
       var line = lineOfIndex(text, e.index);
@@ -218,7 +234,7 @@
         seen[lower] = line;
       }
       var hasDoi = /(^|[,\s{])doi\s*=/i.test(e.body);
-      if (DOI_TYPES[e.type] && !hasDoi) {
+      if (Object.prototype.hasOwnProperty.call(DOI_TYPES, e.type) && !hasDoi) {
         push('citations', 'medium', line, 'BibTeX @' + e.type + ' "' + e.key + '" is missing a doi = {...} field', '@' + e.type + '{' + e.key + ',', 'bib-missing-doi');
       }
       if (PREPRINT_RE.test(e.body)) {
@@ -234,7 +250,7 @@
 
   function scanTex(text, push, opts) {
     var lines = text.split('\n');
-    var labels = {};
+    var labels = Object.create(null);
     var labelCount = 0;
     var lm;
     var masked = [];
@@ -366,14 +382,14 @@
       return null;
     }
     var words = countWords(abs.body);
-    var absLine = lineOfIndex(text, abs.index);
+    var absLine = abs.line;
     var venues = {};
     for (var vk in VENUES) {
       if (Object.prototype.hasOwnProperty.call(VENUES, vk)) {
         venues[vk] = { label: VENUES[vk].label, limit: VENUES[vk].abstractWords, over: words > VENUES[vk].abstractWords };
       }
     }
-    var target = VENUES[opts.venue] ? opts.venue : DEFAULT_VENUE;
+    var target = Object.prototype.hasOwnProperty.call(VENUES, opts.venue) ? opts.venue : DEFAULT_VENUE;
     var limit = VENUES[target].abstractWords;
     if (words > limit) {
       push('wordcount', words > limit * 1.1 ? 'high' : 'medium', absLine, 'Abstract is ' + words + ' words: ' + (words - limit) + ' over the ' + target + ' limit of ' + limit, '\\begin{abstract}', 'abstract-over');
@@ -385,7 +401,7 @@
     var t0 = now();
     var opts = options || {};
     var cfg = {
-      venue: VENUES[opts.venue] ? opts.venue : DEFAULT_VENUE,
+      venue: Object.prototype.hasOwnProperty.call(VENUES, opts.venue) ? opts.venue : DEFAULT_VENUE,
       year: opts.year || new Date().getFullYear(),
       stalePreprintYears: typeof opts.stalePreprintYears === 'number' ? opts.stalePreprintYears : 1,
       lineOffset: opts.lineOffset || 0
