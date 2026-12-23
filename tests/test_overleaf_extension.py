@@ -312,3 +312,104 @@ def test_pi_memo_contents() -> None:
     assert "NOT-OD-21-013" in memo
     assert "$650" in memo and "$2,450" in memo and "P-Card" in memo
     assert "https://averycorp.org/services.html" in memo
+
+
+@needs_node
+def test_scanner_commented_abstract_escaped_braces_proto_keys_and_ascii_ineq() -> None:
+    commented_abs = (
+        "% \\begin{abstract}\n% old\n% \\end{abstract}\n"
+        "\\begin{abstract}\n" + " ".join(["word"] * 200) + "\n\\end{abstract}\n"
+    )
+    escaped_abs = (
+        "\\abstract{escaped \\} % {\n" + " ".join(["word"] * 160) + "}\n"
+    )
+    proto_bib = "@article{constructor, doi={10.1000/a}}\n@article{toString, doi={10.1000/b}}\n"
+    proto_tex = "See \\ref{toString} and \\ref{constructor}; significant at p <= 0.05 and p >= 0.10.\n"
+    r_cabs, r_eabs, r_bib, r_tex, r_venue = _scan(
+        {"text": commented_abs, "opts": {"venue": "Nature"}},
+        {"text": escaped_abs, "opts": {"venue": "Nature"}},
+        {"text": proto_bib, "opts": {}},
+        {"text": proto_tex, "opts": {}},
+        {"text": "p = 0.043.\n", "opts": {"venue": "constructor"}},
+    )
+    assert r_cabs["wordCount"]["words"] == 200 and r_cabs["wordCount"]["line"] == 4
+    assert r_eabs["wordCount"]["words"] == 161
+    assert r_bib["findings"] == []
+    assert [f["rule"] for f in r_tex["findings"]].count("ref-external") == 2
+    assert [f["rule"] for f in r_tex["findings"]].count("p-hardcoded") == 2
+    assert r_venue["venue"] == "MRM"
+
+
+@needs_node
+def test_popup_renders_tab_findings_and_preserves_paste_on_venue_change() -> None:
+    script = r"""
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+const S = require(process.argv[1]);
+const code = fs.readFileSync(process.argv[2], 'utf8');
+function makeEl(id) {
+  let _text = '';
+  return {
+    id, value: '', className: '', children: [], listeners: {},
+    get textContent() { return _text; },
+    set textContent(v) { _text = String(v); if (_text === '') { this.children = []; } },
+    appendChild(c) { this.children.push(c); },
+    addEventListener(ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); }
+  };
+}
+const els = {};
+for (const id of ['score', 'summary', 'source', 'findings', 'venue', 'cta-fix', 'cta-audit', 'cta-memo', 'open-drawer', 'scan-paste', 'paste', 'memo-status']) {
+  els[id] = makeEl(id);
+}
+let domCb;
+let tabResponds = true;
+const ctx = {
+  window: { LimboScanner: S, close() {} },
+  document: {
+    getElementById: (id) => els[id],
+    createElement: (tag) => makeEl(tag),
+    createTextNode: (t) => ({ textContent: t }),
+    addEventListener: (ev, fn) => { if (ev === 'DOMContentLoaded') domCb = fn; }
+  },
+  chrome: {
+    storage: { sync: { get: (k, cb) => cb({}), set: () => {} } },
+    tabs: {
+      query: (q, cb) => cb([{ id: 1 }]),
+      sendMessage: () => tabResponds
+        ? Promise.resolve({ ok: true, source: 'Overleaf', result: S.scan('p = 0.043.\n') })
+        : Promise.reject(new Error('no tab')),
+      create: () => {}
+    }
+  },
+  navigator: { clipboard: { writeText: () => Promise.resolve() } },
+  Promise, Object, String, Math, Date, Error
+};
+vm.runInNewContext(code, ctx);
+domCb();
+const flush = () => new Promise((r) => setImmediate(r));
+(async () => {
+  await flush(); await flush();
+  assert.strictEqual(els.findings.children.length, 1);
+  assert.strictEqual(els.score.textContent, '90');
+
+  tabResponds = false;
+  els.paste.value = '\\begin{abstract}\n' + Array(160).fill('word').join(' ') + '\n\\end{abstract}\n';
+  els['scan-paste'].listeners.click[0]();
+  assert.strictEqual(els.score.textContent, '100');
+  assert.strictEqual(els.findings.children[0].textContent, 'No findings. Clean bill of health.');
+
+  els.venue.value = 'Nature';
+  els.venue.listeners.change[0]();
+  await flush(); await flush();
+  assert.strictEqual(els.score.textContent, '97');
+  assert.strictEqual(els.findings.children.length, 1);
+  assert.ok(els.findings.children[0].children[1].textContent.includes('Nature'));
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    proc = subprocess.run(
+        [NODE, "-e", script, str(EXT / "scanner.js"), str(EXT / "popup.js")],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
