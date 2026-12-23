@@ -3,7 +3,7 @@
   'use strict';
   var S = window.LimboScanner;
   var VENUE_KEY = 'limboVenue';
-  var state = { venue: S.DEFAULT_VENUE, result: null, tabId: null };
+  var state = { venue: S.DEFAULT_VENUE, result: null, tabId: null, fromPaste: false };
 
   function $(id) {
     return document.getElementById(id);
@@ -72,17 +72,29 @@
         })
         .then(function (resp) {
           if (resp && resp.ok) {
+            state.fromPaste = false;
             showResult(resp.result, resp.source);
+            listFindings(resp.result);
           } else {
             throw new Error('no response');
           }
         })
         .catch(function () {
+          state.result = null;
+          state.fromPaste = false;
           $('score').textContent = '—';
           $('summary').textContent = 'Open an Overleaf project or arXiv page, or paste text below.';
           $('source').textContent = '';
+          $('findings').textContent = '';
         });
     });
+  }
+
+  function scanPaste() {
+    var r = S.scan($('paste').value, { venue: state.venue });
+    state.fromPaste = true;
+    showResult(r, 'Pasted text');
+    listFindings(r);
   }
 
   function copyMemo() {
@@ -124,17 +136,17 @@
         });
       }
     });
-    $('scan-paste').addEventListener('click', function () {
-      var r = S.scan($('paste').value, { venue: state.venue });
-      showResult(r, 'Pasted text');
-      listFindings(r);
-    });
+    $('scan-paste').addEventListener('click', scanPaste);
     sel.addEventListener('change', function () {
       state.venue = sel.value;
       var o2 = {};
       o2[VENUE_KEY] = sel.value;
       chrome.storage.sync.set(o2);
-      scanTab();
+      if (state.fromPaste) {
+        scanPaste();
+      } else {
+        scanTab();
+      }
     });
     chrome.storage.sync.get(VENUE_KEY, function (v) {
       if (v && S.VENUES[v[VENUE_KEY]]) {
