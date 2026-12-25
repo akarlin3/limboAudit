@@ -1183,23 +1183,64 @@ def merge_aiism_results(
 ) -> AiismAuditResult:
     """Aggregate per-file ``AiismAuditResult`` objects into a single project-wide result."""
     all_findings: list[AiismFinding] = []
+    em_dash_candidates: list[AiismFinding] = []
     total_words = 0
     total_em_dashes = 0
     counts_by_category: dict[str, int] = {cat: 0 for cat in ALL_AIISM_CATEGORIES}
 
     for res in results:
-        all_findings.extend(res.findings)
         total_words += res.word_count
         total_em_dashes += res.em_dash_count
         for cat, cnt in res.counts_by_category.items():
             counts_by_category[cat] = counts_by_category.get(cat, 0) + cnt
+        for f in res.findings:
+            if f.code == CODE_CADENCE and "em-dash density" in f.rule.lower():
+                em_dash_candidates.append(f)
+                counts_by_category[f.category] = max(0, counts_by_category.get(f.category, 0) - 1)
+            else:
+                all_findings.append(f)
+
+    em_dashes_per_1k = (
+        round((total_em_dashes / total_words) * 1000.0, 2) if total_words > 0 else 0.0
+    )
+    if total_words > 0 and total_em_dashes > 0 and em_dashes_per_1k > max_em_dashes_per_1k_words:
+        sev = "WARN" if total_em_dashes >= 2 else "INFO"
+        rule = (
+            f"Excessive em-dash density ({total_em_dashes} in {total_words} words = "
+            f"{em_dashes_per_1k:.1f}/1k words > {max_em_dashes_per_1k_words:.1f}/1k limit)"
+        )
+        if em_dash_candidates:
+            ref = min(em_dash_candidates, key=lambda f: (f.file, f.line, f.col))
+            all_findings.append(
+                AiismFinding(
+                    file=ref.file,
+                    line=ref.line,
+                    col=ref.col,
+                    code=CODE_CADENCE,
+                    severity=sev,
+                    category="cadence",
+                    snippet=ref.snippet,
+                    rule=rule,
+                )
+            )
+        else:
+            all_findings.append(
+                AiismFinding(
+                    file="<project>",
+                    line=1,
+                    col=1,
+                    code=CODE_CADENCE,
+                    severity=sev,
+                    category="cadence",
+                    snippet=f"{total_em_dashes} em-dashes across {total_words} words",
+                    rule=rule,
+                )
+            )
+        counts_by_category["cadence"] = counts_by_category.get("cadence", 0) + 1
 
     all_findings.sort(key=lambda f: (f.file, f.line, f.col, f.code))
     aiisms_per_1k = (
         round((len(all_findings) / total_words) * 1000.0, 2) if total_words > 0 else 0.0
-    )
-    em_dashes_per_1k = (
-        round((total_em_dashes / total_words) * 1000.0, 2) if total_words > 0 else 0.0
     )
 
     error_count = sum(1 for f in all_findings if f.severity == "ERROR")

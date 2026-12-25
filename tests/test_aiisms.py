@@ -253,3 +253,38 @@ def test_masking_latex_quotes_param_newcommand_and_markdown_currency() -> None:
     assert "$f_{\\text{delve}} = 1$" not in masked_md
     assert "$x^2$" not in masked_md
 
+
+def test_merge_aiism_results_reevaluates_em_dash_density() -> None:
+    from limbo_audit import merge_aiism_results
+
+    vocab = (
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+        "red", "blue", "green", "gold", "gray", "cyan", "lime", "pink", "plum", "teal",
+        "north", "south", "east", "west", "left", "right", "high", "low", "wide", "deep",
+    )
+
+    def _prose(n: int) -> str:
+        return " ".join(vocab[i % len(vocab)] for i in range(n))
+
+    intro = audit_aiisms("Alpha --- beta gamma delta epsilon.\n", filename="intro.tex")
+    assert any("em-dash density" in f.rule.lower() for f in intro.findings)
+    body = audit_aiisms(_prose(600) + ".\n", filename="body.tex")
+
+    merged_ok = merge_aiism_results([intro, body], max_em_dashes_per_1k_words=4.0, strict=True)
+    assert merged_ok.em_dash_count == 1
+    assert merged_ok.em_dashes_per_1k_words <= 4.0
+    assert merged_ok.findings == ()
+    assert merged_ok.counts_by_category["cadence"] == 0
+    assert merged_ok.passed is True
+
+    # Aggregate excess when no single file exceeded its own threshold
+    p1 = audit_aiisms(_prose(249) + " --- tail.\n", filename="p1.tex")
+    p2 = audit_aiisms(_prose(249) + " --- tail.\n", filename="p2.tex")
+    merged_bad = merge_aiism_results([p1, p2], max_em_dashes_per_1k_words=2.0, strict=True)
+    assert merged_bad.em_dash_count == 2
+    assert len(merged_bad.findings) == 1
+    assert merged_bad.findings[0].severity == "WARN"
+    assert "4.0/1k words > 2.0/1k limit" in merged_bad.findings[0].rule
+    assert merged_bad.counts_by_category["cadence"] == 1
+    assert merged_bad.passed is False
+
