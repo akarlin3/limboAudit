@@ -383,6 +383,7 @@ _VERBATIM_ENV_RE = re.compile(
 _INLINE_VERB_RE = re.compile(r"\\verb\*?([^A-Za-z\s])[^\n]*?\1")
 _FENCED_CODE_RE = re.compile(r"(^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\2[ \t]*$)", re.MULTILINE | re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"(`+)([^`\n]+?)\1")
+_SINGLE_INLINE_CODE_RE = re.compile(r"(?<!`)`(?!`)([^`\n]+?)(?<!`)`(?!`)")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 _MATH_ENV_RE = re.compile(
@@ -445,7 +446,10 @@ def _mask_latex_comments(chars: list[str], *, is_markdown: bool = False) -> None
         i += 1
 
 
-def _mask_inline_dollar_math(chars: list[str]) -> None:
+_MD_CURRENCY_START_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?[,;:.]?\s+[A-Za-z]")
+
+
+def _mask_inline_dollar_math(chars: list[str], *, is_markdown: bool = False) -> None:
     """Mask single-dollar ``$...$`` inline math without crossing blank lines or ``\\$``."""
     n = len(chars)
     i = 0
@@ -462,6 +466,15 @@ def _mask_inline_dollar_math(chars: list[str]) -> None:
             if i + 1 < n and chars[i + 1] == "$":
                 i += 2
                 continue
+            if is_markdown:
+                if i + 1 >= n or chars[i + 1].isspace():
+                    i += 1
+                    continue
+                if chars[i + 1].isdigit():
+                    rest = "".join(chars[i + 1 : min(n, i + 40)])
+                    if _MD_CURRENCY_START_RE.match(rest):
+                        i += 1
+                        continue
             # Find matching unescaped closing `$` without crossing a blank line
             k = i + 1
             closed = -1
@@ -475,6 +488,12 @@ def _mask_inline_dollar_math(chars: list[str]) -> None:
                         kbs += 1
                         p -= 1
                     if kbs % 2 == 0:
+                        if is_markdown:
+                            prev_is_space = k > 0 and chars[k - 1].isspace()
+                            next_is_digit = k + 1 < n and chars[k + 1].isdigit()
+                            if prev_is_space or next_is_digit:
+                                k += 1
+                                continue
                         closed = k
                         break
                 k += 1
@@ -529,35 +548,45 @@ _LATEX_MASK_CMD_RE = re.compile(
 )
 
 
+def _skip_optional_bracket_args(chars: list[str], pos: int, max_args: int = 3) -> int:
+    """Advance past up to ``max_args`` optional ``[...]`` arguments."""
+    n = len(chars)
+    for _ in range(max_args):
+        while pos < n and chars[pos] in " \t":
+            pos += 1
+        if pos < n and chars[pos] == "[":
+            end_br = pos + 1
+            while end_br < n and chars[end_br] != "]" and chars[end_br] != "\n":
+                end_br += 1
+            if end_br < n and chars[end_br] == "]":
+                pos = end_br + 1
+                continue
+        break
+    return pos
+
+
 def _mask_latex_commands_balanced(chars: list[str]) -> None:
     """Mask citations, references, labels, URLs, ``\\href{}{}``, and preamble macros with balanced braces."""
     text = "".join(chars)
     n = len(chars)
     two_arg_cmds = {"href", "newcommand", "renewcommand", "providecommand", "DeclareMathOperator"}
+    macro_def_cmds = {"newcommand", "renewcommand", "providecommand"}
     for m in _LATEX_MASK_CMD_RE.finditer(text):
         cmd_start = m.start()
         cmd_name = m.group("cmd").rstrip("*")
-        pos = m.end()
-        # Skip optional [...] arguments (up to 3)
-        for _ in range(3):
-            while pos < n and chars[pos] in " \t":
-                pos += 1
-            if pos < n and chars[pos] == "[":
-                end_br = pos + 1
-                while end_br < n and chars[end_br] != "]" and chars[end_br] != "\n":
-                    end_br += 1
-                if end_br < n and chars[end_br] == "]":
-                    pos = end_br + 1
-                    continue
-            break
+        pos = _skip_optional_bracket_args(chars, m.end(), max_args=3)
         n_brace_args = 2 if cmd_name in two_arg_cmds else 1
         matched_any_arg = False
-        for _ in range(n_brace_args):
-            while pos < n and chars[pos] in " \t":
-                pos += 1
-            if pos < n and chars[pos] == "{":
-                new_pos = _mask_balanced_braces(chars, pos)
-                if new_pos > pos:
+        for arg_idx in range(n_brace_args):
+            scan_pos = pos
+            if arg_idx > 0 and cmd_name in macro_def_cmds:
+                # Skip parameterized macro arg count/default, e.g. \newcommand{\foo}[1][opt]{...}
+                scan_pos = _skip_optional_bracket_args(chars, scan_pos, max_args=2)
+            while scan_pos < n and chars[scan_pos] in " \t":
+                scan_pos += 1
+            if scan_pos < n and chars[scan_pos] == "{":
+                new_pos = _mask_balanced_braces(chars, scan_pos)
+                if new_pos > scan_pos:
                     matched_any_arg = True
                     pos = new_pos
                     continue
@@ -580,7 +609,7 @@ def mask_latex_and_markdown(text: str, *, is_markdown: bool = False) -> str:
     _mask_regex(chars, _VERBATIM_ENV_RE)
     _mask_regex(chars, _INLINE_VERB_RE)
     _mask_regex(chars, _FENCED_CODE_RE)
-    _mask_regex(chars, _INLINE_CODE_RE)
+    _mask_regex(chars, _INLINE_CODE_RE if is_markdown else _SINGLE_INLINE_CODE_RE)
 
     # 2. Comments (HTML & unescaped LaTeX `%`)
     _mask_regex(chars, _HTML_COMMENT_RE)
@@ -591,7 +620,7 @@ def mask_latex_and_markdown(text: str, *, is_markdown: bool = False) -> str:
     _mask_regex(chars, _DISPLAY_DOLLAR_RE)
     _mask_regex(chars, _DISPLAY_BRACKET_RE)
     _mask_regex(chars, _INLINE_PAREN_RE)
-    _mask_inline_dollar_math(chars)
+    _mask_inline_dollar_math(chars, is_markdown=is_markdown)
 
     # 4. Citations, references, labels, URLs, environment tags, and LaTeX preamble commands
     _mask_latex_commands_balanced(chars)
@@ -1154,23 +1183,64 @@ def merge_aiism_results(
 ) -> AiismAuditResult:
     """Aggregate per-file ``AiismAuditResult`` objects into a single project-wide result."""
     all_findings: list[AiismFinding] = []
+    em_dash_candidates: list[AiismFinding] = []
     total_words = 0
     total_em_dashes = 0
     counts_by_category: dict[str, int] = {cat: 0 for cat in ALL_AIISM_CATEGORIES}
 
     for res in results:
-        all_findings.extend(res.findings)
         total_words += res.word_count
         total_em_dashes += res.em_dash_count
         for cat, cnt in res.counts_by_category.items():
             counts_by_category[cat] = counts_by_category.get(cat, 0) + cnt
+        for f in res.findings:
+            if f.code == CODE_CADENCE and "em-dash density" in f.rule.lower():
+                em_dash_candidates.append(f)
+                counts_by_category[f.category] = max(0, counts_by_category.get(f.category, 0) - 1)
+            else:
+                all_findings.append(f)
+
+    em_dashes_per_1k = (
+        round((total_em_dashes / total_words) * 1000.0, 2) if total_words > 0 else 0.0
+    )
+    if total_words > 0 and total_em_dashes > 0 and em_dashes_per_1k > max_em_dashes_per_1k_words:
+        sev = "WARN" if total_em_dashes >= 2 else "INFO"
+        rule = (
+            f"Excessive em-dash density ({total_em_dashes} in {total_words} words = "
+            f"{em_dashes_per_1k:.1f}/1k words > {max_em_dashes_per_1k_words:.1f}/1k limit)"
+        )
+        if em_dash_candidates:
+            ref = min(em_dash_candidates, key=lambda f: (f.file, f.line, f.col))
+            all_findings.append(
+                AiismFinding(
+                    file=ref.file,
+                    line=ref.line,
+                    col=ref.col,
+                    code=CODE_CADENCE,
+                    severity=sev,
+                    category="cadence",
+                    snippet=ref.snippet,
+                    rule=rule,
+                )
+            )
+        else:
+            all_findings.append(
+                AiismFinding(
+                    file="<project>",
+                    line=1,
+                    col=1,
+                    code=CODE_CADENCE,
+                    severity=sev,
+                    category="cadence",
+                    snippet=f"{total_em_dashes} em-dashes across {total_words} words",
+                    rule=rule,
+                )
+            )
+        counts_by_category["cadence"] = counts_by_category.get("cadence", 0) + 1
 
     all_findings.sort(key=lambda f: (f.file, f.line, f.col, f.code))
     aiisms_per_1k = (
         round((len(all_findings) / total_words) * 1000.0, 2) if total_words > 0 else 0.0
-    )
-    em_dashes_per_1k = (
-        round((total_em_dashes / total_words) * 1000.0, 2) if total_words > 0 else 0.0
     )
 
     error_count = sum(1 for f in all_findings if f.severity == "ERROR")
