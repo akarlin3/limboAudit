@@ -218,3 +218,38 @@ def test_clean_room_canonical_and_seeded_audit_report() -> None:
     report = run_audit(seed=42)
     assert report.status == "PASS"
     assert report.metrics["aiism_trap_recall"] == 1.0
+
+
+def test_masking_latex_quotes_param_newcommand_and_markdown_currency() -> None:
+    tex_quotes = (
+        "We define ``trust'' to delve into the intricate tapestry, "
+        "underscoring the ``action'' metric.\n"
+    )
+    res_quotes = audit_aiisms(tex_quotes, filename="paper.tex")
+    assert res_quotes.word_count >= 10
+    snippets = {f.snippet.lower() for f in res_quotes.findings}
+    assert "delve" in snippets
+    assert "tapestry" in snippets
+
+    param_macro = (
+        "\\newcommand{\\foo}[1]{We delve into the intricate tapestry of #1.}\n"
+        "\\renewcommand{\\bar}[2][default]{Seamless holistic #1 and #2.}\n"
+        "Plain prose stays visible.\n"
+    )
+    res_macro = audit_aiisms(param_macro, filename="macros.tex")
+    assert res_macro.findings == ()
+
+    md_currency = (
+        "Plans cost $19 and $650 per year; we delve into the pricing tier.\n"
+        "Range $10–$20 stays visible, while inline math $f_{\\text{delve}} = 1$ is masked.\n"
+        "Costs $50 and we compute $x^2$ seamlessly.\n"
+    )
+    res_md = audit_aiisms(md_currency, filename="pricing.md")
+    md_snippets = {f.snippet.lower() for f in res_md.findings}
+    assert "delve" in md_snippets
+    assert "seamlessly" in md_snippets
+    masked_md = mask_latex_and_markdown(md_currency, is_markdown=True)
+    assert "$19" in masked_md and "$650" in masked_md
+    assert "$f_{\\text{delve}} = 1$" not in masked_md
+    assert "$x^2$" not in masked_md
+
