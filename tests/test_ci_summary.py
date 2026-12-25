@@ -275,3 +275,50 @@ def test_explicit_tex_and_bib_inputs(tmp_path: Path, capsys, monkeypatch: pytest
     assert rc == 0
     assert payload["status"] == "PASS"
     assert payload["cta_url"] == AVERYCORP_SERVICES_URL
+
+
+def test_scan_notebooks_and_scan_figures_edge_cases(tmp_path: Path) -> None:
+    from limbo_audit.ci_summary import scan_figures, scan_notebooks
+
+    figs = tmp_path / "figs"
+    figs.mkdir()
+    (figs / "real.png").write_bytes(b"png")
+
+    tex = tmp_path / "main.tex"
+    tex.write_text(
+        "\\graphicspath{\n  {figs/}\n  {plots/}\n}\n"
+        "\\newcommand{\\myfig}[1]{\\includegraphics{#1}}\n"
+        "\\includegraphics{real}\n"
+        "1.2 & 3.4 \\\\% \\includegraphics{commented_out.png}\n"
+        "\\includegraphics{missing_fig.png} % real trailing comment\n",
+        encoding="utf-8",
+    )
+    total, fig_findings = scan_figures([tex], tmp_path)
+    assert total == 2
+    assert len(fig_findings) == 1
+    assert "missing_fig.png" in fig_findings[0]["message"]
+
+    nb_null_cells = tmp_path / "null_cells.ipynb"
+    nb_null_cells.write_text(json.dumps({"cells": None}), encoding="utf-8")
+    nb_bad_outputs = tmp_path / "bad_outputs.ipynb"
+    nb_bad_outputs.write_text(
+        json.dumps(
+            {
+                "cells": [
+                    {"cell_type": "code", "execution_count": True, "outputs": "not-a-list"},
+                    {"cell_type": "code", "execution_count": 2, "outputs": 42},
+                    {
+                        "cell_type": "code",
+                        "execution_count": 1,
+                        "outputs": [{"output_type": "error", "ename": "ValueError"}],
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    nb_findings = scan_notebooks([nb_null_cells, nb_bad_outputs], tmp_path)
+    rule_ids = {f["rule_id"] for f in nb_findings}
+    assert "LIMBO-NOTEBOOK-ERROR-OUTPUT" in rule_ids
+    assert "LIMBO-NOTEBOOK-OUT-OF-ORDER" in rule_ids
+

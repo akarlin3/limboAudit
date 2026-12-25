@@ -209,6 +209,21 @@ def scan_preprints(bib_files: Sequence[Path], root: Path) -> list[dict[str, Any]
     return findings
 
 
+def _strip_tex_comment(line: str) -> str:
+    """Strip an unescaped LaTeX ``%`` comment while honoring backslash parity (``\\\\%``)."""
+    for i, ch in enumerate(line):
+        if ch != "%":
+            continue
+        bs = 0
+        j = i - 1
+        while j >= 0 and line[j] == "\\":
+            bs += 1
+            j -= 1
+        if bs % 2 == 0:
+            return line[:i]
+    return line
+
+
 def scan_figures(tex_files: Sequence[Path], root: Path) -> tuple[int, list[dict[str, Any]]]:
     """Return ``(figure_count, findings)`` for ``\\includegraphics`` targets missing on disk."""
     total = 0
@@ -220,8 +235,10 @@ def scan_figures(tex_files: Sequence[Path], root: Path) -> tuple[int, list[dict[
         tex_dir = tex.parent.resolve()
         allowed_roots = (tex_dir, root_res)
         text = tex.read_text(encoding="utf-8", errors="replace")
+        code_lines = [_strip_tex_comment(line) for line in text.splitlines()]
+        code_text = "\n".join(code_lines)
         graphics_dirs = [tex_dir]
-        gp = re.search(r"\\graphicspath\s*\{((?:\{[^}]*\})+)\}", text)
+        gp = re.search(r"\\graphicspath\s*\{\s*((?:\{[^}]*\}\s*)+)\}", code_text)
         if gp:
             for d in re.findall(r"\{([^}]*)\}", gp.group(1)):
                 if not d or Path(d).is_absolute():
@@ -232,11 +249,12 @@ def scan_figures(tex_files: Sequence[Path], root: Path) -> tuple[int, list[dict[
                         graphics_dirs.append(gd)
                 except (OSError, ValueError):
                     continue
-        for lineno, line in enumerate(text.splitlines(), start=1):
-            code = re.split(r"(?<!\\)%", line, maxsplit=1)[0]
+        for lineno, code in enumerate(code_lines, start=1):
             for m in _INCLUDEGRAPHICS_RE.finditer(code):
-                total += 1
                 target = m.group(1).strip()
+                if re.search(r"(?<!\\)#[1-9]", target):
+                    continue
+                total += 1
                 if _figure_exists(target, graphics_dirs, root_res, allowed_roots=allowed_roots):
                     continue
                 findings.append(
@@ -300,12 +318,17 @@ def scan_notebooks(notebooks: Sequence[Path], root: Path) -> list[dict[str, Any]
             )
             continue
         counts: list[int] = []
-        for idx, cell in enumerate(nb.get("cells", []) if isinstance(nb, dict) else [], start=1):
+        raw_cells = nb.get("cells") if isinstance(nb, dict) else None
+        cells = raw_cells if isinstance(raw_cells, list) else []
+        for idx, cell in enumerate(cells, start=1):
             if not isinstance(cell, dict) or cell.get("cell_type") != "code":
                 continue
-            if isinstance(cell.get("execution_count"), int):
-                counts.append(cell["execution_count"])
-            for out in cell.get("outputs", []) or []:
+            exec_count = cell.get("execution_count")
+            if isinstance(exec_count, int) and not isinstance(exec_count, bool):
+                counts.append(exec_count)
+            raw_outputs = cell.get("outputs")
+            outputs = raw_outputs if isinstance(raw_outputs, list) else []
+            for out in outputs:
                 if isinstance(out, dict) and out.get("output_type") == "error":
                     findings.append(
                         {
