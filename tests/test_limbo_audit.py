@@ -295,6 +295,49 @@ def test_release_gate_holds_and_self_citation_cap() -> None:
     assert parsed_anchors["GAUGE"]["status"] == "LOCKED"
     assert parsed_anchors["GAUGE"]["doi"] == "10.1002/mrm.29999"
 
+    # 3-column PROVISIONAL table rows must default to load_bearing=True (fail-closed)
+    table_md = (
+        "| Anchor | Status | DOI |\n"
+        "|---|---|---|\n"
+        "| UPSTREAM_STUDY | PROVISIONAL | - |\n"
+        "| OPTIONAL_NOTE | PROVISIONAL | - | optional |\n"
+    )
+    table_rel = evaluate_release_gate({"provisional_ledger_md": table_md}, cit)
+    assert table_rel.release_ready is False
+    assert table_rel.state == "HELD"
+    assert "UPSTREAM_STUDY" in table_rel.unmet_anchors
+    assert "OPTIONAL_NOTE" not in table_rel.unmet_anchors
+
+
+def test_check_all_release_gate_without_bib_and_merges_ledger(tmp_path: Path, capsys) -> None:
+    """Verify issue #20: check-all runs release gate without .bib and merges PROVISIONAL_LEDGER.md."""
+    (tmp_path / "paper.tex").write_text("\\section{Intro}\nHello world.\n", encoding="utf-8")
+    (tmp_path / "PROVISIONAL_LEDGER.md").write_text(
+        "| Anchor | Status | DOI |\n|---|---|---|\n| UPSTREAM_STUDY | PROVISIONAL | - |\n",
+        encoding="utf-8",
+    )
+
+    # No .bib present -> release gate must still run and emit LIMBO-RELEASE-HOLD
+    rc = main(["check-all", str(tmp_path), "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["release_gate"] is not None
+    assert payload["release_gate"]["release_ready"] is False
+    assert "UPSTREAM_STUDY" in payload["release_gate"]["unmet_anchors"]
+    assert any(d["rule_id"] == "LIMBO-RELEASE-HOLD" for d in payload["diagnostics"])
+
+    # release_config.json with 'anchors' must merge (not drop) PROVISIONAL_LEDGER.md
+    (tmp_path / "release_config.json").write_text(
+        json.dumps({"anchors": {"OTHER": {"status": "LOCKED", "doi": "10.1000/xyz"}}}),
+        encoding="utf-8",
+    )
+    rc2 = main(["check-all", str(tmp_path), "--json"])
+    assert rc2 == 0
+    payload2 = json.loads(capsys.readouterr().out)
+    assert payload2["release_gate"]["release_ready"] is False
+    assert "UPSTREAM_STUDY" in payload2["release_gate"]["unmet_anchors"]
+    assert "OTHER" in payload2["release_gate"]["locked_anchors"]
+
 
 # --------------------------------------------------------------------------- #
 # Engine 4 & CLI End-to-End File Commands

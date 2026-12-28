@@ -12,7 +12,7 @@ from .aiisms import AiismAuditResult, audit_aiisms, merge_aiism_results, read_te
 from .audit import PACKAGE_VERSION, assert_baseline, run_audit, write_baseline
 from .bookmarklet import build_bookmarklet, package_extension_zip, render_bookmarklet_html
 from .ci_summary import _NON_ARTIFACT_JSON
-from .citations import audit_citations, extract_prose_citations
+from .citations import CitationAuditResult, audit_citations, extract_prose_citations
 from .consistency import (
     audit_numerical_consistency,
     parse_inline_trace_annotations,
@@ -932,7 +932,7 @@ def _cmd_check_all(args: argparse.Namespace) -> int:
             rel_cfg_path = cp
             break
     prov_ledger_path = project_dir / "PROVISIONAL_LEDGER.md"
-    if (rel_cfg_path is not None or prov_ledger_path.is_file()) and cit_res is not None:
+    if rel_cfg_path is not None or prov_ledger_path.is_file():
         rel_cfg: dict[str, Any] = {}
         rel_cfg_valid = True
         if rel_cfg_path is not None:
@@ -961,10 +961,37 @@ def _cmd_check_all(args: argparse.Namespace) -> int:
                     }
                 )
         if rel_cfg_valid:
-            if prov_ledger_path.is_file() and "anchors" not in rel_cfg:
-                rel_cfg["anchors"] = parse_provisional_ledger(_safe_read_text(prov_ledger_path))
+            if prov_ledger_path.is_file():
+                ledger_anchors = parse_provisional_ledger(_safe_read_text(prov_ledger_path))
+                explicit_anchors = rel_cfg.get("anchors")
+                if isinstance(explicit_anchors, dict):
+                    merged_anchors = dict(ledger_anchors)
+                    merged_anchors.update(explicit_anchors)
+                    rel_cfg["anchors"] = merged_anchors
+                elif explicit_anchors is None or "anchors" not in rel_cfg:
+                    rel_cfg["anchors"] = ledger_anchors
+            eff_cit_res = (
+                cit_res
+                if cit_res is not None
+                else CitationAuditResult(
+                    passed=True,
+                    bib_entries={},
+                    cited_keys=(),
+                    phantom_citations=(),
+                    missing_identifiers=(),
+                    malformed_identifiers=(),
+                    bib_without_ledger=(),
+                    ledger_without_bib=(),
+                    empty_ledger_claims=(),
+                    ledger_identifier_mismatches=(),
+                    unused_bib_entries=(),
+                    unresolved_online=(),
+                    identifier_coverage=1.0,
+                    failures=(),
+                )
+            )
             try:
-                rel_res = evaluate_release_gate(rel_cfg, cit_res)
+                rel_res = evaluate_release_gate(rel_cfg, eff_cit_res)
                 rel_summary = rel_res.to_dict()
                 if not rel_res.release_ready:
                     for reason in rel_res.blocking_reasons:
