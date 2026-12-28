@@ -101,7 +101,10 @@ def parse_provisional_ledger(ledger_markdown: str) -> dict[str, dict[str, Any]]:
                     anchor_name = re.sub(r"[*`]", "", cells[0]).strip()
                     if anchor_name and anchor_name.lower() not in {"#", "anchor", "id"}:
                         is_locked = "LOCKED" in upper_cells
-                        is_lb = any(c in {"YES", "TRUE", "LOAD-BEARING"} for c in upper_cells)
+                        is_lb = not any(
+                            c in {"NO", "FALSE", "OPTIONAL", "NON-LOAD-BEARING", "NON-BLOCKING", "RECOMMENDED"}
+                            for c in upper_cells[1:]
+                        )
                         doi_val = None
                         for c in cells:
                             dm = re.search(r"(10\.\d{4,9}/[^\s\)\]`]+)", c)
