@@ -168,3 +168,28 @@ def test_pro_subcommands_and_pdf_docx_inputs_exit_cleanly_with_averycorp_cta(
     assert rc == 0
     assert "AveryCorp Executive Manuscript Audits" in out
     assert AVERYCORP_SERVICES_URL in out
+
+
+def test_statcheck_semicolon_delimited_clauses() -> None:
+    text = (
+        "We observed t(20) = 1.10; p = 0.012 and F(2, 30) = 0.50; p = 0.001.\n"
+        "Correlation was r = 0.50; n = 20; p = 0.001.\n"
+        "In cohort N = 12; 31.0% responded.\n"
+    )
+    res = audit_stat_consistency(text, is_markdown=True)
+    assert res.passed is False
+    assert res.stat_tests_checked == 3
+    codes = [f.code for f in res.findings]
+    assert codes.count("DECISION_BOUNDARY_FLIP") == 2
+    assert "P_VALUE_INCONSISTENCY" in codes
+    assert "GRIM_INCONSISTENCY" in codes
+
+    # Distinct cohorts separated by '; ' must not bleed N across clauses
+    clean_two = (
+        "Cohort A had N = 20, 45.0%; cohort B had N = 15, 33.3%.\n"
+        "N = 20, 45.0%; N = 15, 33.3%.\n"
+    )
+    res_clean = audit_stat_consistency(clean_two, is_markdown=True)
+    assert res_clean.passed is True
+    assert res_clean.grim_checks == 4
+

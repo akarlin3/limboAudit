@@ -343,11 +343,23 @@ def _split_segments_with_lines(text: str, *, is_markdown: bool = False) -> list[
         clean = (raw_line if is_markdown else _strip_latex_comments(raw_line)).strip()
         if not clean:
             continue
-        # Split long lines on sentence boundaries while keeping table rows intact
+        # Split long lines on sentence boundaries while keeping table rows and
+        # semicolon-delimited stat-test / GRIM clauses intact.
         if "\\\\" in clean or "|" in clean:
             segments.append((line_idx, clean))
         else:
-            parts = re.split(r"(?<=[.;])\s+", clean)
+            parts = re.split(
+                r"(?<=\.)\s+|(?<=;)\s+(?!(?:"
+                r"p\s*(?:<=|>=|\\le|\\ge|<|>|=)"
+                r"|n\s*=\s*\d+\s*[,;]\s*p\s*(?:<=|>=|\\le|\\ge|<|>|=)"
+                r"|df\s*="
+                r"|(?:M|mean)\s*="
+                r"|\d+(?:\.\d+)?\s*(?:\\%|%)"
+                r"|one[- ]?(?:tailed|sided)\b"
+                r"))",
+                clean,
+                flags=re.IGNORECASE,
+            )
             for part in parts:
                 if part.strip():
                     segments.append((line_idx, part.strip()))
