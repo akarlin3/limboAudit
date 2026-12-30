@@ -97,19 +97,16 @@
   }
 
   function grimConsistent(meanStr, n) {
-    var decimals = meanStr.split('.')[1].length;
+    var decimals = (meanStr.split('.')[1] || '').length;
     var mean = parseFloat(meanStr);
     var scale = Math.pow(10, decimals);
     if (!(n > 0) || n > scale) {
       return true;
     }
-    var k0 = Math.round(mean * n);
-    for (var k = k0 - 1; k <= k0 + 1; k++) {
-      if (Math.abs(Math.round((k / n) * scale) / scale - mean) < 1e-9) {
-        return true;
-      }
-    }
-    return false;
+    // The closest integer sum minimizes the error. Allow either rounding
+    // direction at a tie, as in statcheck.py's _can_express_mean.
+    var nearest = Math.round(mean * n);
+    return Math.abs(nearest / n - mean) <= 0.5 / scale + 1e-9;
   }
 
   function stripLatexForCount(src) {
@@ -293,16 +290,23 @@
         while ((m = PCT_RE.exec(line)) !== null) {
           push('numbers', 'low', ln, 'Hardcoded percentage ' + m[1] + '% not traced to a numbers.tex macro', line, 'pct-hardcoded');
         }
+        // Read both kinds of match in order so a later group cannot
+        // replace the sample size for a mean earlier on the same line.
         N_RE.lastIndex = 0;
-        while ((m = N_RE.exec(line)) !== null) {
-          lastN = parseInt(m[3].replace(/,/g, ''), 10);
-          lastNLine = ln;
-          push('numbers', 'low', ln, 'Hardcoded sample size ' + m[2] + ' = ' + m[3] + ' not traced to a numbers.tex macro', line, 'n-hardcoded');
-        }
         MEAN_RE.lastIndex = 0;
-        while ((m = MEAN_RE.exec(line)) !== null) {
-          if (lastN !== null && ln - lastNLine <= 3 && !grimConsistent(m[1], lastN)) {
-            push('numbers', 'high', ln, 'GRIM trigger: mean ' + m[1] + ' is impossible for integer data with N = ' + lastN + ' (line ' + lastNLine + ')', line, 'grim');
+        var sample = N_RE.exec(line);
+        var avg = MEAN_RE.exec(line);
+        while (sample || avg) {
+          if (sample && (!avg || sample.index < avg.index)) {
+            lastN = parseInt(sample[3].replace(/,/g, ''), 10);
+            lastNLine = ln;
+            push('numbers', 'low', ln, 'Hardcoded sample size ' + sample[2] + ' = ' + sample[3] + ' not traced to a numbers.tex macro', line, 'n-hardcoded');
+            sample = N_RE.exec(line);
+          } else {
+            if (lastN !== null && ln - lastNLine <= 3 && !grimConsistent(avg[1], lastN)) {
+              push('numbers', 'high', ln, 'GRIM trigger: mean ' + avg[1] + ' is impossible for integer data with N = ' + lastN + ' (line ' + lastNLine + ')', line, 'grim');
+            }
+            avg = MEAN_RE.exec(line);
           }
         }
       }
