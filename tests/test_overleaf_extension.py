@@ -183,6 +183,7 @@ process.stdin.on('data', d => input += d);
 process.stdin.on('end', () => {
   const cases = JSON.parse(input);
   const out = cases.map(c => {
+    if (c.grim) return { consistent: S.grimConsistent(...c.grim) };
     if (c.memo) return { memo: S.buildPiMemo(S.scan(c.text, c.opts), { venue: 'MRM' }) };
     if (c.bench) {
       let best = Infinity, r;
@@ -253,6 +254,32 @@ def test_scanner_grim_consistent_mean_not_flagged_and_clean_doc_scores_100() -> 
     r_clean, r_grim = _scan({"text": clean, "opts": {}}, {"text": ok_grim, "opts": {}})
     assert r_clean["findings"] == [] and r_clean["score"] == 100 and r_clean["grade"] == "A"
     assert "grim" not in _rules(r_grim)
+
+
+@needs_node
+def test_scanner_grim_rounding_boundaries() -> None:
+    results = _scan(*({"grim": pair} for pair in [("0.58", 40), ("0.12", 8), ("0.13", 8), ("0.14", 8)]))
+    assert [r["consistent"] for r in results] == [True, True, True, False]
+
+
+@needs_node
+def test_scanner_grim_integer_string() -> None:
+    (result,) = _scan({"grim": ["5", 10]})
+    assert result["consistent"]
+
+
+@needs_node
+def test_scanner_grim_uses_nearest_preceding_sample_size() -> None:
+    valid, invalid, across_lines = _scan(
+        {"text": "Group A (N = 20, M = 3.15) outperformed Group B (N = 12, M = 3.25)."},
+        {"text": "A (N = 12, M = 3.15) and B (N = 20, M = 3.25)."},
+        {"text": "N = 12\nM = 3.15. Another group had N = 20.\nM = 3.15."},
+    )
+    assert "grim" not in _rules(valid)
+    for result in (invalid, across_lines):
+        issues = [f for f in result["findings"] if f["rule"] == "grim"]
+        assert len(issues) == 1
+        assert "N = 12 (line 1)" in issues[0]["message"]
 
 
 @needs_node
